@@ -62,6 +62,13 @@ spec:
                     nullable: true
                     type: string
                 type: object
+              auth:
+                nullable: true
+                properties:
+                  generatedSecretName:
+                    nullable: true
+                    type: string
+                type: object
               conditions:
                 items:
                   properties:
