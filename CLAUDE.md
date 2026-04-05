@@ -9,7 +9,7 @@ Manages SurrealDB deployment, TiKV storage backend, scaling, and automated VolSy
 - **Solution format**: slnx (new XML-based)
 - **Package management**: Central Package Management via Directory.Packages.props
 - **Container publishing**: `dotnet publish` with EnableSdkContainerSupport (no Dockerfile)
-- **Testing**: xunit + FluentAssertions + NSubstitute
+- **Testing**: TUnit 1.0.0 + NSubstitute
 
 ## Project Structure
 ```
