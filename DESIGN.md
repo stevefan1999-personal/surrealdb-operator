@@ -249,6 +249,47 @@ during active operations and 5 min during steady state.
 - Deletes `NonExistent` Backup CRs (stale references)
 - Enforces `hardRetentionLimit`: deletes oldest `Expired` (then `Active`) CRs until within limit
 
+## Auto-Generated Auth
+
+When `spec.surrealdb.auth` is absent **or** `spec.surrealdb.auth.rootPasswordSecretRef` is not set,
+the operator automatically provisions a root-credential Secret — inspired by the
+[CloudNativePG (CNPG)](https://cloudnative-pg.io/) pattern for cluster-managed credentials.
+
+### Behaviour
+
+1. On every reconcile, the controller checks whether a user-supplied `rootPasswordSecretRef` is
+   configured.
+2. If not, it looks for an existing Secret named `{clusterName}-auth` in the same namespace.
+3. If the Secret is absent, a 32-character cryptographically random alphanumeric password is
+   generated with `RandomNumberGenerator` and stored in a new Secret:
+   - **Keys**: `username` (`root`) and `password` (generated value)
+   - **Labels**: standard operator labels plus `app.kubernetes.io/component: auth`
+   - **Owner reference**: `controller=true` so the Secret is garbage-collected on cluster deletion
+4. The generated Secret is wired into the in-memory spec as `rootPasswordSecretRef` so all
+   downstream reconcilers (env vars, `surreal start` args) consume it transparently.
+5. The idempotency contract: once the Secret exists it is **reused** on all subsequent reconciles —
+   the password is never rotated automatically.
+
+### Status field
+
+The auto-generated Secret name is recorded in `status.auth.generatedSecretName` so users can
+discover it without inspecting the operator logs:
+
+```bash
+kubectl get surrealdbcluster my-cluster \
+  -o jsonpath='{.status.auth.generatedSecretName}'
+# → my-cluster-auth
+
+kubectl get secret my-cluster-auth \
+  -o jsonpath='{.data.password}' | base64 -d
+# → <generated password>
+```
+
+### When to supply your own credentials
+
+Set `spec.surrealdb.auth.rootPasswordSecretRef` to reference an existing Secret and the
+auto-generation path is skipped entirely. The `status.auth` field will be absent in that case.
+
 ## TLS Design
 
 When `spec.tls.enabled: true`, the operator enables HTTPS on the SurrealDB HTTP/WebSocket port
