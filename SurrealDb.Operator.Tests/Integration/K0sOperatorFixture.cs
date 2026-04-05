@@ -23,6 +23,7 @@ public sealed class K0sOperatorFixture : IDisposable
 
   public K0sOperatorFixture()
   {
+    EnsureProxyBypass();
     EnsureClusterAccessible();
     RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/surrealdbcluster-crd.yaml")}\"");
     RunKubectl($"create namespace {Namespace}");
@@ -51,6 +52,28 @@ public sealed class K0sOperatorFixture : IDisposable
     _host.Dispose();
     try { RunKubectl($"delete namespace {Namespace} --ignore-not-found"); }
     catch { /* best-effort cleanup */ }
+  }
+
+  /// <summary>
+  /// .NET HttpClient doesn't support CIDR notation in NO_PROXY.
+  /// Extract the K8s API server IP and add it explicitly.
+  /// </summary>
+  private static void EnsureProxyBypass()
+  {
+    try
+    {
+      using var process = StartKubectl("config view --minify -o jsonpath={.clusters[0].cluster.server}");
+      process.WaitForExit();
+      if (process.ExitCode != 0) return;
+      var server = process.StandardOutput.ReadToEnd().Trim();
+      if (Uri.TryCreate(server, UriKind.Absolute, out var uri))
+      {
+        var noProxy = Environment.GetEnvironmentVariable("NO_PROXY") ?? "";
+        if (!noProxy.Contains(uri.Host))
+          Environment.SetEnvironmentVariable("NO_PROXY", $"{noProxy},{uri.Host}");
+      }
+    }
+    catch { /* best-effort — proxy bypass is advisory */ }
   }
 
   private static void EnsureClusterAccessible()
