@@ -1,0 +1,20 @@
+# Manual one-shot Backup CR for a RocksDB cluster.
+# Pre-requisites:
+#   - A SurrealDbCluster named "prod-db" with rocksdb backend (e.g. from 02-rocksdb-persistent.yaml)
+#   - A BackupDestination named "s3-restic" (e.g. from 10-backup-destination-s3.yaml)
+# The BackupController scales the Deployment to 0, triggers VolSync, then restores replicas.
+#
+# kubectl apply -f samples/deploy/examples/11-backup-manual.yaml
+# kubectl get backup prod-db-manual-20260405 -w    # watch status.phase
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: Backup
+metadata:
+  name: prod-db-manual-20260405
+  namespace: default
+spec:
+  clusterRef:
+    name: prod-db
+  destinationRef:
+    name: s3-restic
+  retentionPolicy: hard
