@@ -209,6 +209,36 @@ spec:
                             items:
                               type: string
 
+                tls:
+                  type: object
+                  description: TLS certificate configuration (cert-manager integration).
+                  properties:
+                    enabled:
+                      type: boolean
+                      default: false
+                      description: Enable TLS for the SurrealDB HTTP/WebSocket port.
+                    issuerRef:
+                      type: object
+                      description: cert-manager Issuer or ClusterIssuer. When set, operator creates a Certificate CR.
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
+                          description: Name of the Issuer or ClusterIssuer.
+                        kind:
+                          type: string
+                          enum: [Issuer, ClusterIssuer]
+                          default: ClusterIssuer
+                          description: Kind of the issuer resource.
+                    secretName:
+                      type: string
+                      description: Pre-existing Secret name for BYO certificate mode (when issuerRef is absent).
+                    dnsNames:
+                      type: array
+                      description: DNS Subject Alternative Names for the Certificate CR.
+                      items:
+                        type: string
+
                 backup:
                   type: object
                   properties:
@@ -342,6 +372,17 @@ spec:
                       format: date-time
                     lastBackupStatus:
                       type: string
+                tls:
+                  type: object
+                  properties:
+                    ready:
+                      type: boolean
+                    notAfter:
+                      type: string
+                      format: date-time
+                    renewalTime:
+                      type: string
+                      format: date-time
                 conditions:
                   type: array
                   items:
