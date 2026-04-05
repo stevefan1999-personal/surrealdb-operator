@@ -210,16 +210,44 @@ requiring an Ingress controller.
 
 ## Backup Design
 
-### VolSync Integration
-When `spec.backup.enabled: true`:
-1. Operator creates a `restic-config` Secret (or references user-provided one)
-2. Operator creates VolSync `ReplicationSource` pointing to TiKV PVCs
-3. Schedule defined by `spec.backup.schedule` (cron format)
-4. Retention policy from `spec.backup.retain`
+### Three-CRD Backup System
 
-### Backup Scope
-For TiKV-backed clusters, backups target the TiKV PVCs (data lives in TiKV, not SurrealDB).
-For file-backed clusters, backups target the SurrealDB data PVC.
+Backups are managed by three independent namespaced CRDs:
+
+| CRD | Controller | Purpose |
+|-----|------------|---------|
+| `BackupDestination` | `BackupDestinationController` | Repository config (Restic or Rclone); validates secret existence |
+| `Backup` | `BackupController` | Single backup instance with full lifecycle state machine |
+| `BackupSchedule` | `BackupScheduleController` | Cron trigger with GFS retention and hard-limit GC |
+
+See [docs/design/01-backup-system.md](docs/design/01-backup-system.md) for full schema and lifecycle documentation.
+
+### Backup Lifecycle (Backup CR)
+
+```
+Waiting → InProgress → Active → Expired → [GC delete]
+                    ↘ Failed (terminal, kept for audit)
+Active → NonExistent (if snapshot missing from repo)
+```
+
+The `BackupController` implements this as a phase-gated state machine, requeueing at 30s
+during active operations and 5 min during steady state.
+
+### Freeze Strategy per Backend
+
+| Backend | Consistency method |
+|---------|--------------------|
+| RocksDb | Scale Deployment to 0 replicas → snapshot PVC → restore replicas |
+| TiKV | One VolSync `ReplicationSource` per TiKV PVC (best-effort cross-PVC) |
+| Memory | Immediately fails — no PVCs to back up |
+
+### GFS Retention (BackupSchedule)
+
+`BackupScheduleController` runs a Grandfather-Father-Son algorithm on each reconcile:
+- Computes a _keep set_ from `retain.last/hourly/daily/weekly/monthly/yearly` windows
+- Marks `Active` backups outside all windows as `Expired` (soft delete)
+- Deletes `NonExistent` Backup CRs (stale references)
+- Enforces `hardRetentionLimit`: deletes oldest `Expired` (then `Active`) CRs until within limit
 
 ## TLS Design
 
