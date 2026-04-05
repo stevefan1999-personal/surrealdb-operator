@@ -16,6 +16,9 @@
     <PackageVersion Include="TUnit" Version="1.0.0" />
     <PackageVersion Include="NSubstitute" Version="5.3.0" />
 
+    <!-- Cron expression parsing -->
+    <PackageVersion Include="Cronos" Version="0.8.4" />
+
     <!-- Logging -->
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.0-preview.4.25258.110" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.0-preview.4.25258.110" />
