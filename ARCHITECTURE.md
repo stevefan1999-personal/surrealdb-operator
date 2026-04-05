@@ -7,36 +7,41 @@ The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://git
 ## Component Diagram
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                   Kubernetes Cluster                     │
-│                                                         │
-│  ┌──────────────────────┐   ┌────────────────────────┐  │
-│  │  SurrealDB Operator  │   │   TiDB Operator (ext)  │  │
-│  │  ┌────────────────┐  │   │   Manages TiKV/PD      │  │
-│  │  │ Cluster Ctrl   │──┼───┤   StatefulSets         │  │
-│  │  │ (single ctrl)  │  │   └────────────────────────┘  │
-│  │  │                │  │                               │
-│  │  │ TikvReconciler │  │   ┌────────────────────────┐  │
-│  │  │ BackupReconcil │──┼───┤   VolSync (ext)        │  │
-│  │  │ (static exts)  │  │   │   ReplicationSource    │  │
-│  │  └────────────────┘  │   └────────────────────────┘  │
-│  └──────────────────────┘                               │
-│                                                         │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │
-│  │ SurrealDB    │  │ SurrealDB    │  │ SurrealDB    │  │
-│  │ Pod (n=1..N) │  │ Pod          │  │ Pod          │  │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘  │
-│         └──────────────────┼──────────────────┘         │
-│                            │ tikv://pd:2379             │
-│  ┌──────────────┐  ┌──────┴───────┐  ┌──────────────┐  │
-│  │ PD           │  │ TiKV         │  │ TiKV         │  │
-│  │ StatefulSet  │  │ StatefulSet  │  │ StatefulSet  │  │
-│  │ (n=1..N)     │  │ (n=1..N)     │  │              │  │
-│  └──────────────┘  └──────────────┘  └──────────────┘  │
-└─────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│                      Kubernetes Cluster                       │
+│                                                              │
+│  ┌──────────────────────────────────┐                        │
+│  │       SurrealDB Operator         │                        │
+│  │  ┌─────────────────────────────┐ │  ┌──────────────────┐ │
+│  │  │ SurrealDbClusterController  │─┼──► TiDB Operator    │ │
+│  │  │  • TikvReconciler (static)  │ │  │ TidbCluster CRs  │ │
+│  │  │  • TlsReconciler (static)   │ │  └──────────────────┘ │
+│  │  └─────────────────────────────┘ │                        │
+│  │  ┌─────────────────────────────┐ │  ┌──────────────────┐ │
+│  │  │ BackupDestinationController │ │  │ VolSync (ext)    │ │
+│  │  │ BackupController            │─┼──► ReplicationSource│ │
+│  │  │ BackupScheduleController    │ │  └──────────────────┘ │
+│  │  └─────────────────────────────┘ │                        │
+│  └──────────────────────────────────┘                        │
+│                                                              │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐   │
+│  │ SurrealDB    │  │ SurrealDB    │  │ BackupDestination │   │
+│  │ Pod (n=1..N) │  │ Pod          │  │ Backup CRs       │   │
+│  └──────┬───────┘  └──────┬───────┘  │ BackupSchedule   │   │
+│         └──────────────────┤         └──────────────────┘   │
+│                     tikv://pd:2379                           │
+│  ┌──────────────┐  ┌──────┴───────┐  ┌──────────────┐       │
+│  │ PD           │  │ TiKV         │  │ TiKV         │       │
+│  │ StatefulSet  │  │ StatefulSet  │  │ StatefulSet  │       │
+│  │ (n=1..N)     │  │ (n=1..N)     │  │              │       │
+│  └──────────────┘  └──────────────┘  └──────────────┘       │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-> **Note:** There is a single `SurrealDbClusterController`. Scaling is handled inline by reconciling Deployment replicas. `TikvReconciler` and `BackupReconciler` are static extension classes invoked from the controller, not separate controller registrations.
+> **Note:** `SurrealDbClusterController` is the primary controller. `TikvReconciler` and
+> `TlsReconciler` are static helpers it calls inline. The three backup controllers
+> (`BackupDestinationController`, `BackupController`, `BackupScheduleController`) are
+> independent KubeOps controller registrations with their own reconcile loops.
 
 ## CRD Hierarchy
 
@@ -45,9 +50,23 @@ Inspired by TiDB Operator's three-tier design:
 ```
 SurrealDbCluster (root CR)
 ├── spec.surrealdb.*     → SurrealDB Deployment + Service
-├── spec.tikv.*          → TikvCluster CR (managed by TiDB Operator)
-├── spec.backup.*        → VolSync ReplicationSource
+├── spec.tikv.*          → TidbCluster CR (managed by TiDB Operator)
 └── status               → Aggregate health of all components
+
+BackupDestination (namespaced)
+└── status.ready         → Secret existence validated by controller
+
+Backup (namespaced)
+├── spec.clusterRef      → SurrealDbCluster being backed up
+├── spec.destinationRef  → BackupDestination repository target
+└── status.phase         → Waiting→InProgress→Active→Expired|Failed|NonExistent
+
+BackupSchedule (namespaced)
+├── spec.clusterRef      → SurrealDbCluster being backed up
+├── spec.destinationRef  → BackupDestination repository target
+├── spec.schedule        → Cron expression (Cronos library)
+├── spec.retain          → GFS retention windows (last/hourly/daily/weekly/monthly/yearly)
+└── owns: Backup CRs     → Auto-created with owner reference (cascade delete)
 ```
 
 ## Reconciliation Flow
@@ -73,9 +92,9 @@ SurrealDbCluster CR created/updated
 └───────────────────────┘
 ```
 
-> **Note:** Backup reconciliation (`BackupReconciler`) is implemented as a static helper class
-> but is not yet wired into the controller's reconcile loop. VolSync integration is scaffolded
-> for a future release.
+> **Note:** Backup lifecycle is now handled by three independent controllers
+> (`BackupDestinationController`, `BackupController`, `BackupScheduleController`) rather than
+> inline in the cluster reconciler. See [DESIGN.md](DESIGN.md) for the backup system design.
 
 ## Networking
 
