@@ -234,35 +234,46 @@ public class SurrealDbClusterTests
   // ── External type stubs ──────────────────────────────────────────────
 
   [Test]
-  public async Task TidbCluster_HasCorrectKubernetesEntityAttributes()
+  public async Task TikvCluster_HasCorrectKubernetesEntityAttributes()
   {
-    var attr = typeof(TidbCluster).GetCustomAttribute<KubernetesEntityAttribute>();
+    var attr = typeof(TikvCluster).GetCustomAttribute<KubernetesEntityAttribute>();
     await Assert.That(attr).IsNotNull();
-    await Assert.That(attr!.Group).IsEqualTo("pingcap.com");
+    await Assert.That(attr!.Group).IsEqualTo("core.pingcap.com");
     await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
-    await Assert.That(attr.Kind).IsEqualTo("TidbCluster");
+    await Assert.That(attr.Kind).IsEqualTo("Cluster");
   }
 
   [Test]
-  public async Task TidbClusterSpec_HasCorrectDefaults()
+  public async Task TikvPDGroup_HasCorrectKubernetesEntityAttributes()
   {
-    var spec = new TidbCluster.TidbClusterSpec();
-
-    await Assert.That(spec.Pd).IsNull();
-    await Assert.That(spec.Tikv).IsNull();
+    var attr = typeof(TikvPDGroup).GetCustomAttribute<KubernetesEntityAttribute>();
+    await Assert.That(attr).IsNotNull();
+    await Assert.That(attr!.Group).IsEqualTo("core.pingcap.com");
+    await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
+    await Assert.That(attr.Kind).IsEqualTo("PDGroup");
   }
 
   [Test]
-  public async Task TidbClusterPdSpec_DefaultsToThreeReplicas()
+  public async Task TikvTiKVGroup_HasCorrectKubernetesEntityAttributes()
   {
-    var spec = new TidbCluster.PdSpec();
+    var attr = typeof(TikvTiKVGroup).GetCustomAttribute<KubernetesEntityAttribute>();
+    await Assert.That(attr).IsNotNull();
+    await Assert.That(attr!.Group).IsEqualTo("core.pingcap.com");
+    await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
+    await Assert.That(attr.Kind).IsEqualTo("TiKVGroup");
+  }
+
+  [Test]
+  public async Task TikvPDGroupSpec_DefaultsToThreeReplicas()
+  {
+    var spec = new TikvPDGroup.PDGroupSpec();
     await Assert.That(spec.Replicas).IsEqualTo(3);
   }
 
   [Test]
-  public async Task TidbClusterTikvSpec_DefaultsToThreeReplicas()
+  public async Task TikvTiKVGroupSpec_DefaultsToThreeReplicas()
   {
-    var spec = new TidbCluster.TikvSpec();
+    var spec = new TikvTiKVGroup.TiKVGroupSpec();
     await Assert.That(spec.Replicas).IsEqualTo(3);
   }
 

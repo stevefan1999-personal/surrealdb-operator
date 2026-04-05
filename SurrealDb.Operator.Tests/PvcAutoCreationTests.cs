@@ -278,11 +278,15 @@ public class PvcAutoCreationTests
     var cluster = MakeClusterWithBackend(StorageBackend.TiKV);
     SetupEmptyMemoryOrTikvCluster();
 
-    // TikvReconciler calls GetAsync<TidbCluster> twice (existence check + status read).
-    // Returning null both times causes BuildResult to report IsReady=false, which
-    // makes the controller return early before any PVC reconciliation is attempted.
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null);
+    // TikvReconciler creates three v2 CRs (Cluster, PDGroup, TiKVGroup), then reads
+    // PDGroup and TiKVGroup status. All returning null causes BuildResult to report
+    // IsReady=false, making the controller return early before PVC reconciliation.
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+      .Returns((TikvCluster?)null);
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+      .Returns((TikvPDGroup?)null);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+      .Returns((TikvTiKVGroup?)null);
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 

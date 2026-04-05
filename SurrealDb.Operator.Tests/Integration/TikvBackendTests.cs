@@ -8,12 +8,12 @@ namespace SurrealDb.Operator.Tests.Integration;
 /// <summary>
 /// Integration tests for the TiKV storage backend.
 ///
-/// TiDB Operator is expected to be installed in the tidb-admin namespace on the local k0s cluster.
-/// TiKV is unlikely to fully start in CI (resource constraints), so these tests verify
-/// CR creation and spec correctness rather than full cluster readiness.
+/// TiDB Operator v2 is expected to be installed in the cluster:
+///   kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0.0/tidb-operator.crds.yaml --server-side
+///   kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0.0/tidb-operator.yaml --server-side
 ///
-/// Tests also verify the controller's TiKV gate: the SurrealDB Deployment is withheld
-/// until TiKV reports ready — preventing crash-loop restarts when the backend is unavailable.
+/// All three v2 CRs (Cluster, PDGroup, TiKVGroup) share the same resource name
+/// produced by TikvReconciler.GetClusterName(clusterName).
 /// </summary>
 public class TikvBackendTests
 {
@@ -21,7 +21,6 @@ public class TikvBackendTests
   private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
-  // Small replica counts keep resource usage low while still being a valid test cluster.
   private const int PdReplicas = 1;
   private const int TikvReplicas = 1;
   private const string TikvVersion = "v8.5.0";
@@ -37,65 +36,117 @@ public class TikvBackendTests
   }
 
   [Test]
-  public async Task TiKV_CreatestidbCluster_InSameNamespace()
+  public async Task TiKV_CreatesTikvCluster_InSameNamespace()
   {
     var name = "inttest-tikv-create";
     await CreateTikvClusterAsync(name);
 
-    var tidbName = TikvReconciler.GetTidbClusterName(name);
+    var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace),
+      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
       tc => tc is not null,
-      "TidbCluster not created within timeout");
+      "TikvCluster not created within timeout");
 
-    var tidb = await Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace);
-    await Assert.That(tidb).IsNotNull();
-    await Assert.That(tidb!.Metadata.NamespaceProperty).IsEqualTo(Fixture.Namespace);
+    var cluster = await Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace);
+    await Assert.That(cluster).IsNotNull();
+    await Assert.That(cluster!.Metadata.NamespaceProperty).IsEqualTo(Fixture.Namespace);
   }
 
   [Test]
-  public async Task TiKV_TidbCluster_HasCorrectOwnerReference()
+  public async Task TiKV_CreatesPDGroup_InSameNamespace()
+  {
+    var name = "inttest-tikv-pdgroup";
+    await CreateTikvClusterAsync(name);
+
+    var resourceName = TikvReconciler.GetClusterName(name);
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace),
+      pg => pg is not null,
+      "TikvPDGroup not created within timeout");
+
+    var pdGroup = await Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace);
+    await Assert.That(pdGroup).IsNotNull();
+    await Assert.That(pdGroup!.Metadata.NamespaceProperty).IsEqualTo(Fixture.Namespace);
+  }
+
+  [Test]
+  public async Task TiKV_CreatesTiKVGroup_InSameNamespace()
+  {
+    var name = "inttest-tikv-tikvgroup";
+    await CreateTikvClusterAsync(name);
+
+    var resourceName = TikvReconciler.GetClusterName(name);
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace),
+      tg => tg is not null,
+      "TikvTiKVGroup not created within timeout");
+
+    var tikvGroup = await Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace);
+    await Assert.That(tikvGroup).IsNotNull();
+    await Assert.That(tikvGroup!.Metadata.NamespaceProperty).IsEqualTo(Fixture.Namespace);
+  }
+
+  [Test]
+  public async Task TiKV_TikvCluster_HasCorrectOwnerReference()
   {
     var name = "inttest-tikv-ownerref";
     await CreateTikvClusterAsync(name);
 
-    var tidbName = TikvReconciler.GetTidbClusterName(name);
+    var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace),
+      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
       tc => tc is not null,
-      "TidbCluster not created within timeout");
+      "TikvCluster not created before owner-ref test");
 
-    var tidb = await Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace);
-    await Assert.That(tidb).IsNotNull();
+    var cluster = await Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace);
+    await Assert.That(cluster).IsNotNull();
 
-    // Owner reference must point back to the SurrealDbCluster CR
-    var ownerRef = tidb!.Metadata.OwnerReferences?.FirstOrDefault(r => r.Name == name);
+    var ownerRef = cluster!.Metadata.OwnerReferences?.FirstOrDefault(r => r.Name == name);
     await Assert.That(ownerRef).IsNotNull();
     await Assert.That(ownerRef!.Controller).IsEqualTo(true);
     await Assert.That(ownerRef.Kind).IsEqualTo("SurrealDbCluster");
   }
 
   [Test]
-  public async Task TiKV_TidbCluster_HasCorrectSpec()
+  public async Task TiKV_PDGroup_HasCorrectSpec()
   {
     var name = "inttest-tikv-spec";
     await CreateTikvClusterAsync(name);
 
-    var tidbName = TikvReconciler.GetTidbClusterName(name);
+    var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace),
-      tc => tc is not null,
-      "TidbCluster not created within timeout");
+      () => Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace),
+      pg => pg is not null,
+      "TikvPDGroup not created within timeout");
 
-    var tidb = await Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace);
-    await Assert.That(tidb).IsNotNull();
+    var pdGroup = await Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace);
+    await Assert.That(pdGroup).IsNotNull();
 
-    // Verify the TidbCluster spec mirrors the SurrealDbCluster tikv spec
-    await Assert.That(tidb!.Spec.Version).IsEqualTo(TikvVersion);
-    await Assert.That(tidb.Spec.Pd).IsNotNull();
-    await Assert.That(tidb.Spec.Pd!.Replicas).IsEqualTo(PdReplicas);
-    await Assert.That(tidb.Spec.Tikv).IsNotNull();
-    await Assert.That(tidb.Spec.Tikv!.Replicas).IsEqualTo(TikvReplicas);
+    await Assert.That(pdGroup!.Spec.Replicas).IsEqualTo(PdReplicas);
+    await Assert.That(pdGroup.Spec.Template).IsNotNull();
+    await Assert.That(pdGroup.Spec.Template!.Spec!.Version).IsEqualTo(TikvVersion);
+    await Assert.That(pdGroup.Spec.Cluster.Name).IsEqualTo(resourceName);
+  }
+
+  [Test]
+  public async Task TiKV_TiKVGroup_HasCorrectSpec()
+  {
+    var name = "inttest-tikv-tikvspec";
+    await CreateTikvClusterAsync(name);
+
+    var resourceName = TikvReconciler.GetClusterName(name);
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace),
+      tg => tg is not null,
+      "TikvTiKVGroup not created within timeout");
+
+    var tikvGroup = await Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace);
+    await Assert.That(tikvGroup).IsNotNull();
+
+    await Assert.That(tikvGroup!.Spec.Replicas).IsEqualTo(TikvReplicas);
+    await Assert.That(tikvGroup.Spec.Template).IsNotNull();
+    await Assert.That(tikvGroup.Spec.Template!.Spec!.Version).IsEqualTo(TikvVersion);
+    await Assert.That(tikvGroup.Spec.Cluster.Name).IsEqualTo(resourceName);
   }
 
   [Test]
@@ -104,7 +155,6 @@ public class TikvBackendTests
     var name = "inttest-tikv-status";
     await CreateTikvClusterAsync(name);
 
-    // Wait until the controller has reconciled and written a tikv status entry
     await WaitForAsync(
       () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
       cluster => cluster?.Status.Tikv is not null || cluster?.Status.Phase != ClusterPhase.Pending,
@@ -112,8 +162,6 @@ public class TikvBackendTests
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
     await Assert.That(cluster).IsNotNull();
-
-    // Phase must have advanced from Pending — provisioning while TiKV spins up
     await Assert.That(cluster!.Status.Phase != ClusterPhase.Pending).IsTrue();
   }
 
@@ -123,39 +171,36 @@ public class TikvBackendTests
     var name = "inttest-tikv-gate";
     await CreateTikvClusterAsync(name);
 
-    // Wait for at least one reconcile to run (phase leaves Pending)
     await WaitForAsync(
       () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
       cluster => cluster is not null && cluster.Status.Phase != ClusterPhase.Pending,
       "Cluster phase never left Pending");
 
-    // TiKV is not ready yet — the controller must NOT have created the SurrealDB Deployment
     var depName = KubernetesExtensions.GetDeploymentName(name);
     var deployment = await Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace);
     await Assert.That(deployment).IsNull();
   }
 
   [Test]
-  public async Task TiKV_DeleteCluster_CascadeDeletesTidbCluster()
+  public async Task TiKV_DeleteCluster_CascadeDeletesTikvCRs()
   {
     var name = "inttest-tikv-delete";
     await CreateTikvClusterAsync(name);
 
-    var tidbName = TikvReconciler.GetTidbClusterName(name);
+    var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace),
+      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
       tc => tc is not null,
-      "TidbCluster not created before delete test");
+      "TikvCluster not created before delete test");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
     await Assert.That(cluster).IsNotNull();
     await Fixture.Client.DeleteAsync(cluster!);
 
-    // Cascade delete via owner reference removes TidbCluster when SurrealDbCluster is gone
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TidbCluster>(tidbName, Fixture.Namespace),
+      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
       tc => tc is null,
-      "TidbCluster not removed after cascade delete of SurrealDbCluster");
+      "TikvCluster not removed after cascade delete of SurrealDbCluster");
   }
 
   private static async Task CreateTikvClusterAsync(string name)

@@ -60,7 +60,7 @@ public class SurrealDbClusterValidationWebhookTests
   [Test]
   public async Task CreateAsync_Allows_TikvBackend_WhenTiDBOperatorInstalled()
   {
-    WebhookTestHelpers.SetupCrdPresent<TidbCluster>(_client);
+    WebhookTestHelpers.SetupCrdPresent<TikvCluster>(_client);
     var result = await Webhook().CreateAsync(MakeCluster(StorageBackend.TiKV), false, default);
     await Assert.That(result.Valid).IsTrue();
   }
@@ -68,7 +68,7 @@ public class SurrealDbClusterValidationWebhookTests
   [Test]
   public async Task CreateAsync_Denies_TikvBackend_WhenTiDBOperatorAbsent()
   {
-    WebhookTestHelpers.SetupCrdAbsent<TidbCluster>(_client);
+    WebhookTestHelpers.SetupCrdAbsent<TikvCluster>(_client);
     var result = await Webhook().CreateAsync(MakeCluster(StorageBackend.TiKV), false, default);
     await Assert.That(result.Valid).IsFalse();
   }
@@ -76,7 +76,7 @@ public class SurrealDbClusterValidationWebhookTests
   [Test]
   public async Task UpdateAsync_Denies_TikvBackend_WhenTiDBOperatorAbsent()
   {
-    WebhookTestHelpers.SetupCrdAbsent<TidbCluster>(_client);
+    WebhookTestHelpers.SetupCrdAbsent<TikvCluster>(_client);
     var cluster = MakeCluster(StorageBackend.TiKV);
     var result = await Webhook().UpdateAsync(cluster, cluster, false, default);
     await Assert.That(result.Valid).IsFalse();
