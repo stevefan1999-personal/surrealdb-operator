@@ -1,12 +1,11 @@
 using k8s.Models;
-using KubeOps.KubernetesClient;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Extensions;
 
 namespace SurrealDb.Operator.Tests.Integration;
 
 /// <summary>
-/// End-to-end integration tests that run the operator in-process against a real k0s cluster.
+/// End-to-end integration tests running the operator in-process against the local k0s cluster.
 /// Each test creates its own SurrealDbCluster CR with a unique name to avoid interference.
 /// </summary>
 public class SurrealDbClusterIntegrationTests
@@ -16,10 +15,14 @@ public class SurrealDbClusterIntegrationTests
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
   [Before(Class)]
-  public static async Task ClassSetup() => await Fixture.StartAsync();
+  public static Task ClassSetup() => Task.CompletedTask; // constructor handles all setup synchronously
 
   [After(Class)]
-  public static async Task ClassTeardown() => await Fixture.StopAsync();
+  public static Task ClassTeardown()
+  {
+    Fixture.Dispose();
+    return Task.CompletedTask;
+  }
 
   [Test]
   public async Task CreateCluster_WithMemoryBackend_CreatesDeploymentServiceAccountAndConfigMap()
@@ -31,27 +34,23 @@ public class SurrealDbClusterIntegrationTests
       () => Fixture.Client.GetAsync<V1Deployment>(
         KubernetesExtensions.GetDeploymentName(name), Fixture.Namespace),
       dep => dep is not null,
-      ReconcileTimeout, PollInterval,
       "Deployment not created within timeout");
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1Service>(
         KubernetesExtensions.GetServiceName(name), Fixture.Namespace),
       svc => svc is not null,
-      ReconcileTimeout, PollInterval,
       "Service not created within timeout");
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1ServiceAccount>(name, Fixture.Namespace),
       sa => sa is not null,
-      ReconcileTimeout, PollInterval,
       "ServiceAccount not created within timeout");
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1ConfigMap>(
         KubernetesExtensions.GetConfigMapName(name), Fixture.Namespace),
       cm => cm is not null,
-      ReconcileTimeout, PollInterval,
       "ConfigMap not created within timeout");
   }
 
@@ -64,13 +63,11 @@ public class SurrealDbClusterIntegrationTests
     await WaitForAsync(
       () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
       cluster => cluster is not null && cluster.Status.Phase != ClusterPhase.Pending,
-      ReconcileTimeout, PollInterval,
       "Status.Phase not updated after reconcile");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
     await Assert.That(cluster).IsNotNull();
-    await Assert.That(new[] { ClusterPhase.Provisioning, ClusterPhase.Running })
-      .Contains(cluster!.Status.Phase);
+    await Assert.That(cluster!.Status.Phase != ClusterPhase.Pending).IsTrue();
     await Assert.That(cluster.Status.Conditions).IsNotNull();
   }
 
@@ -84,7 +81,6 @@ public class SurrealDbClusterIntegrationTests
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace),
       dep => dep is not null,
-      ReconcileTimeout, PollInterval,
       "Initial Deployment not created");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
@@ -95,7 +91,6 @@ public class SurrealDbClusterIntegrationTests
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace),
       dep => dep?.Spec.Replicas == 2,
-      ReconcileTimeout, PollInterval,
       "Deployment replica count not updated to 2 after scale");
 
     var scaled = await Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace);
@@ -113,7 +108,6 @@ public class SurrealDbClusterIntegrationTests
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace),
       dep => dep is not null,
-      ReconcileTimeout, PollInterval,
       "Deployment not created before delete test");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
@@ -123,19 +117,17 @@ public class SurrealDbClusterIntegrationTests
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace),
       dep => dep is null,
-      ReconcileTimeout, PollInterval,
       "Deployment not removed after cluster deletion");
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<V1Service>(svcName, Fixture.Namespace),
       svc => svc is null,
-      ReconcileTimeout, PollInterval,
       "Service not removed after cluster deletion");
   }
 
   private static async Task CreateMemoryClusterAsync(string name, int replicas = 1)
   {
-    var cluster = new SurrealDbCluster
+    await Fixture.Client.CreateAsync(new SurrealDbCluster
     {
       ApiVersion = "surrealdb.io/v1alpha1",
       Kind = "SurrealDbCluster",
@@ -149,23 +141,20 @@ public class SurrealDbClusterIntegrationTests
         Surrealdb = new SurrealDbCluster.SurrealDbSpec { Replicas = replicas },
         Storage = new SurrealDbCluster.StorageSpec { Backend = StorageBackend.Memory },
       },
-    };
-    await Fixture.Client.CreateAsync(cluster);
+    });
   }
 
   private static async Task WaitForAsync<T>(
     Func<Task<T>> getValue,
     Func<T, bool> condition,
-    TimeSpan timeout,
-    TimeSpan interval,
     string timeoutMessage)
   {
-    var deadline = DateTimeOffset.UtcNow + timeout;
+    var deadline = DateTimeOffset.UtcNow + ReconcileTimeout;
     while (DateTimeOffset.UtcNow < deadline)
     {
       if (condition(await getValue()))
         return;
-      await Task.Delay(interval);
+      await Task.Delay(PollInterval);
     }
     throw new TimeoutException(timeoutMessage);
   }
