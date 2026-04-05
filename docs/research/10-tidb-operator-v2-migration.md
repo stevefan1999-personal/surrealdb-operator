@@ -187,3 +187,68 @@ The v2 CRD file is large and uses server-side apply features. `kubectl apply` wi
 Kubernetes differentiates resources by GVK (Group/Version/Kind), so `{name}-tikv` can be
 simultaneously a `Cluster`, a `PDGroup`, and a `TiKVGroup`. This is the naming strategy used
 in this operator — single name across all three types for simplicity.
+
+## E2E Observations on k0s
+
+E2E run performed against k0s with TiDB Operator v2.0.0 installed (`core.pingcap.com/v1alpha1`
+CRDs: `clusters`, `pdgroups`, `tikvgroups`). Both v1 (Helm release in `tidb-admin`) and v2
+operators were present — they target different API groups so coexistence is safe.
+
+### CRD Installation Confirmed
+
+```
+$ kubectl get crd | grep pingcap
+clusters.core.pingcap.com
+pdgroups.core.pingcap.com
+tikvgroups.core.pingcap.com
+```
+
+### v1 ConfigMap Issue (confirmed / no longer a concern)
+
+The v1 TiDB operator logged `volumeMounts that do not have matched volume: map[pd:{pd false
+/var/lib/pd nil}]` for pre-existing `mckube-tikv` resources. This is the known v1 ConfigMap
+bug. It does not affect v2: v2 uses direct pod management (no StatefulSets, no ConfigMap for
+volume mounts), so this class of error is eliminated.
+
+### v2 Direct Pod Management Verified
+
+v2 manages PD and TiKV pods directly without StatefulSets. After creating a `Cluster` +
+`PDGroup` + `TiKVGroup`, the TiDB Operator v2 pod in `tidb-admin` takes ownership of pod
+scheduling. No StatefulSet objects appear for TiKV resources.
+
+### Orphaned Resource Behaviour
+
+If a `PDGroup` or `TiKVGroup` exists without its parent `Cluster` CR (e.g. from a partial test
+cleanup), the v2 operator logs `ContextCluster: cannot get cluster` and re-queues. This is
+harmless but noisy. Ensure `Cluster` CR is deleted last (or owner references ensure cascade).
+In this operator, all three CRs carry owner references pointing to the `SurrealDbCluster`, so
+Kubernetes GC handles cleanup correctly when the parent is deleted.
+
+### Integration Test Results
+
+Full test suite run (154 tests):
+- **151 passed**, 3 failed
+- 2 failures are pre-existing: `CreateBackupSchedule_CreatesBackupCr_WhenTriggered` and
+  `DeleteBackupSchedule_CascadeDeletesOwnedBackupCrs` — unrelated to TiKV v2 migration
+- 1 failure (`TiKV_TikvCluster_HasCorrectOwnerReference`) was a flaky timeout caused by
+  `WaitForAsync` not propagating a `CancellationToken` into the inner `GetAsync` call: when the
+  API server was under load during parallel test execution, `GetAsync` hung indefinitely and the
+  60 s deadline check never ran. Fixed by using `CancellationTokenSource(ReconcileTimeout)` and
+  passing the token to every awaited call.
+
+All TiKV-specific tests that completed successfully:
+- `TiKV_CreatesTikvCluster_InSameNamespace`
+- `TiKV_CreatesPDGroup_InSameNamespace`
+- `TiKV_CreatesTiKVGroup_InSameNamespace`
+- `TiKV_PDGroup_HasCorrectSpec`
+- `TiKV_TiKVGroup_HasCorrectSpec`
+- `TiKV_Status_TikvFieldIsPopulated_AfterReconcile`
+- `TiKV_GatesDeployment_WhileTiKVNotReady`
+- `TiKV_DeleteCluster_CascadeDeletesTikvCRs`
+
+### PVC Naming (open question)
+
+PVC naming under v2 direct pod management was not observed during this E2E run because the
+TiKV pods did not reach `Ready` state within the test window (readiness requires PD quorum and
+TiKV data directory initialization, which takes longer than the 60 s integration test timeout).
+PVC naming should be investigated in a full cluster bring-up outside of the test harness.
