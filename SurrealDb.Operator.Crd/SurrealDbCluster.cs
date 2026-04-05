@@ -22,6 +22,9 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     /// <summary>Ingress configuration.</summary>
     public IngressSpec Ingress { get; set; } = new();
 
+    /// <summary>TLS certificate configuration (cert-manager integration).</summary>
+    public TlsSpec? Tls { get; set; }
+
     /// <summary>VolSync backup configuration.</summary>
     public BackupSpec? Backup { get; set; }
 
@@ -220,6 +223,32 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     public string Type { get; set; } = "RollingUpdate";
   }
 
+  public class TlsSpec
+  {
+    /// <summary>Enable TLS for the SurrealDB HTTP/WebSocket port.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Reference to a cert-manager Issuer or ClusterIssuer. When set, the operator
+    /// creates a Certificate CR and cert-manager provisions the TLS Secret automatically.</summary>
+    public IssuerRefSpec? IssuerRef { get; set; }
+
+    /// <summary>Name of the Secret containing tls.crt and tls.key. When IssuerRef is absent,
+    /// this Secret is assumed to be pre-existing (BYO certificate mode).</summary>
+    public string? SecretName { get; set; }
+
+    /// <summary>DNS Subject Alternative Names for the Certificate CR.</summary>
+    public List<string>? DnsNames { get; set; }
+  }
+
+  public class IssuerRefSpec
+  {
+    /// <summary>Name of the cert-manager Issuer or ClusterIssuer.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>Kind of the issuer resource: "Issuer" or "ClusterIssuer".</summary>
+    public string Kind { get; set; } = "ClusterIssuer";
+  }
+
   public class SurrealDbClusterStatus
   {
     /// <summary>Overall cluster phase.</summary>
@@ -234,8 +263,23 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     /// <summary>Most recent backup status.</summary>
     public BackupStatus? Backup { get; set; }
 
+    /// <summary>TLS certificate status (populated when spec.tls.enabled is true).</summary>
+    public TlsCertificateStatus? Tls { get; set; }
+
     /// <summary>Standard Kubernetes status conditions (Ready, Progressing, Degraded).</summary>
     public List<V1Condition>? Conditions { get; set; }
+  }
+
+  public class TlsCertificateStatus
+  {
+    /// <summary>True when the TLS Secret exists and contains a valid certificate.</summary>
+    public bool Ready { get; set; }
+
+    /// <summary>Certificate expiration timestamp (ISO 8601), populated by cert-manager.</summary>
+    public string? NotAfter { get; set; }
+
+    /// <summary>Scheduled renewal timestamp (ISO 8601), populated by cert-manager.</summary>
+    public string? RenewalTime { get; set; }
   }
 
   public class SurrealDbReplicaStatus
