@@ -1,0 +1,90 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backupdestinations.surrealdb.io
+spec:
+  group: surrealdb.io
+  names:
+    kind: BackupDestination
+    listKind: BackupDestinationList
+    plural: backupdestinations
+    singular: backupdestination
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          status:
+            properties:
+              ready:
+                type: boolean
+              lastValidated:
+                nullable: true
+                type: string
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      type: string
+                    status:
+                      type: string
+                    type:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+            type: object
+          spec:
+            properties:
+              method:
+                enum:
+                - restic
+                - rclone
+                type: string
+              restic:
+                nullable: true
+                properties:
+                  repositorySecretRef:
+                    nullable: true
+                    properties:
+                      name:
+                        type: string
+                    type: object
+                  passwordSecretRef:
+                    nullable: true
+                    properties:
+                      name:
+                        type: string
+                    type: object
+                  pruneIntervalDays:
+                    format: int32
+                    type: integer
+                type: object
+              rclone:
+                nullable: true
+                properties:
+                  rcloneConfigSecretRef:
+                    nullable: true
+                    properties:
+                      name:
+                        type: string
+                    type: object
+                  destinationPath:
+                    type: string
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
