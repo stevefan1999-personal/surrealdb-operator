@@ -235,8 +235,18 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     /// <summary>TLS certificate status (populated when spec.tls.enabled is true).</summary>
     public TlsCertificateStatus? Tls { get; set; }
 
+    /// <summary>Auth secret status (populated when the operator auto-generates credentials).</summary>
+    public AuthStatus? Auth { get; set; }
+
     /// <summary>Standard Kubernetes status conditions (Ready, Progressing, Degraded).</summary>
     public List<V1Condition>? Conditions { get; set; }
+  }
+
+  public class AuthStatus
+  {
+    /// <summary>Name of the auto-generated Secret containing root credentials.
+    /// Discover with: kubectl get surrealdbcluster &lt;name&gt; -o jsonpath='{.status.auth.generatedSecretName}'</summary>
+    public string? GeneratedSecretName { get; set; }
   }
 
   public class TlsCertificateStatus
