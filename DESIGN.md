@@ -168,14 +168,41 @@ For file-backed clusters, backups target the SurrealDB data PVC.
 
 Test framework: **TUnit 1.0.0** with NSubstitute for mocking.
 
-### Unit Tests
-- Controller reconciliation logic with mocked Kubernetes client
-- CRD validation and default value tests
-- Status computation tests
+### Unit Tests (`SurrealDb.Operator.Tests/`, `SurrealDb.Operator.Crd.Tests/`)
+- Controller reconciliation logic with mocked Kubernetes client (`NSubstitute`)
+- CRD default value and validation tests
+- `TikvReconciler` and `BackupReconciler` unit tests with mocked client
+- Status computation and condition-building tests
 
-### Integration Tests
-- Deploy to local k0s cluster (`kubectl`)
-- Create SurrealDbCluster CR and verify all resources created
-- Test scaling operations
-- Test backup creation
-- Test deletion and cleanup
+### Integration Tests (`SurrealDb.Operator.Tests/Integration/`)
+Run via `dotnet run --project` (not `dotnet test`) due to Microsoft.Testing.Platform on .NET 10:
+
+| Class | Backend | What is verified |
+|-------|---------|-----------------|
+| `SurrealDbClusterIntegrationTests` | memory | Deployment, Service, SA, ConfigMap creation; scale; cascade delete |
+| `RocksDbBackendTests` | rocksdb | Volume mount at `/data`, PVC reference, container args, status phase |
+| `TikvBackendTests` | tikv | TidbCluster CR creation, owner reference, spec, gate, cascade delete |
+
+Integration tests require `KUBECONFIG` to point at a live k0s cluster. RocksDB tests auto-skip
+when no default StorageClass is present. TiKV tests require TiDB Operator installed in
+`tidb-admin` namespace.
+
+## Implementation Notes
+
+### Default image tag
+Default SurrealDB image: `surrealdb/surrealdb:v3.0.5` (updated from `latest` to pin a stable release).
+
+### PVC lifecycle for RocksDB backend
+The operator creates a Deployment that **references** a PVC named `{cluster-name}-data` by volume
+mount but does **not** create the PVC itself. The user must provision the PVC before deploying with
+`storage.backend: rocksdb` and `persistence.enabled: true`, or rely on a storage provisioner.
+
+### TiKV gate
+When `storage.backend: tikv`, the controller returns early with a 30-second requeue if the
+`TidbCluster` is not yet ready. The SurrealDB Deployment is only created once TiKV reports ready,
+preventing crash-loop restarts during initial provisioning.
+
+### BackupReconciler status
+`BackupReconciler` is implemented as a static helper class but is not yet called from the
+controller's reconcile loop. VolSync `ReplicationSource` creation is scaffolded for a future
+release.
