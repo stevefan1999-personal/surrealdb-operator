@@ -31,10 +31,10 @@ run:
 # Generate CRD YAML via KubeOps CLI; keeps only our CRD, discards external stubs
 gen-crds:
     dotnet tool restore
-    dotnet kubeops generate crds \
-        --project SurrealDb.Operator/SurrealDb.Operator.csproj \
+    dotnet kubeops generate op surrealdb-operator \
+        SurrealDb.Operator/SurrealDb.Operator.csproj \
         --out deploy/crds/generated/
-    cp deploy/crds/generated/surrealdbclusters.surrealdb.io.yaml deploy/crds/surrealdbcluster-crd.yaml
+    cp deploy/crds/generated/surrealdbclusters_surrealdb_io.yaml deploy/crds/surrealdbcluster-crd.yaml
     rm -rf deploy/crds/generated/
 
 # Publish operator container image for a single arch (amd64)
