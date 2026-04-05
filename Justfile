@@ -78,6 +78,44 @@ deploy:
 deploy-local:
     kubectl apply -k deploy/kustomize/overlays/local/
 
+# ── Code quality (SonarQube) ──────────────────────────────────────────────────
+
+# Deploy SonarQube to k0s via Helm
+sonar-deploy:
+    helm repo add sonarqube https://SonarSource.github.io/helm-chart-sonarqube
+    helm repo update
+    helm upgrade --install sonarqube sonarqube/sonarqube \
+        -n sonarqube --create-namespace \
+        --set service.type=NodePort \
+        --wait --timeout 10m
+
+# Begin SonarScanner analysis (run before build)
+# SONAR_HOST_URL and SONAR_TOKEN must be set in the environment
+sonar-start:
+    dotnet sonarscanner begin \
+        /k:"surrealdb-operator" \
+        /d:sonar.host.url="${SONAR_HOST_URL:-http://localhost:30900}" \
+        /d:sonar.token="${SONAR_TOKEN}" \
+        /d:sonar.cs.opencover.reportsPaths="**/coverage.opencover.xml" \
+        /d:sonar.coverage.exclusions="**/*Tests*/**,**/obj/**,**/External/**,**/samples/**" \
+        /d:sonar.exclusions="**/obj/**,**/bin/**,**/surrealdb.net/**"
+
+# Finish SonarScanner analysis and upload results
+sonar-end:
+    dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
+
+# Full SonarQube pipeline: begin → build → test → end
+sonar:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just restore
+    just sonar-start
+    just build
+    just test-unit
+    just sonar-end
+
+# ── Build artifacts ────────────────────────────────────────────────────────────
+
 # Clean build artifacts
 clean:
     dotnet clean SurrealDb.Operator.slnx
