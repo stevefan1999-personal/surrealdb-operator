@@ -23,12 +23,20 @@ public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSourc
 
     /// <summary>Restic-based backup configuration.</summary>
     public ResticSpec? Restic { get; set; }
+
+    /// <summary>Rclone-based backup configuration.</summary>
+    public RcloneSpec? Rclone { get; set; }
   }
 
   public class TriggerSpec
   {
     /// <summary>Cron schedule for replication (e.g. "0 */6 * * *").</summary>
     public string? Schedule { get; set; }
+
+    /// <summary>Set to a unique string to trigger an immediate one-shot sync.
+    /// VolSync runs a sync as soon as this value changes; completion is confirmed
+    /// when status.lastManualSync equals this value.</summary>
+    public string? Manual { get; set; }
   }
 
   public class ResticSpec
@@ -55,6 +63,18 @@ public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSourc
     public int? Yearly { get; set; }
   }
 
+  public class RcloneSpec
+  {
+    /// <summary>Name of the Secret containing an rclone.conf file.</summary>
+    public string? RcloneConfig { get; set; }
+
+    /// <summary>Rclone destination path (e.g. "s3:mybucket/surrealdb-backups").</summary>
+    public string? RcloneDestPath { get; set; }
+
+    /// <summary>Section name in rclone.conf identifying the remote.</summary>
+    public string? RcloneConfigSection { get; set; }
+  }
+
   public class ReplicationSourceStatus
   {
     /// <summary>Timestamp of the last successful replication.</summary>
@@ -65,5 +85,8 @@ public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSourc
 
     /// <summary>Scheduled time of the next replication.</summary>
     public string? NextSyncTime { get; set; }
+
+    /// <summary>Matches spec.trigger.manual when the last manually-triggered sync completed.</summary>
+    public string? LastManualSync { get; set; }
   }
 }
