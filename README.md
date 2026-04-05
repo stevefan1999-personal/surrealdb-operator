@@ -186,8 +186,34 @@ kubectl describe surrealdbcluster my-cluster
 | `port` | integer | `8000` | SurrealDB listen port |
 | `logLevel` | string | `info` | Log level (`none`/`error`/`warn`/`info`/`debug`/`trace`) |
 | `auth.rootUsername` | string | `root` | SurrealDB root username |
-| `auth.rootPasswordSecretRef` | object | — | Secret reference for root password |
+| `auth.rootPasswordSecretRef` | object | — | Secret reference for root password. **Optional** — if omitted, the operator auto-generates a `{cluster}-auth` Secret |
 | `resources` | object | — | CPU/memory requests and limits |
+
+#### Auto-generated root credentials
+
+`spec.surrealdb.auth.rootPasswordSecretRef` is **optional**. When omitted, the operator
+automatically creates a Secret named `{cluster}-auth` containing a cryptographically random
+32-character password. This follows the same pattern used by CloudNativePG: credentials are
+generated once on first reconcile and never rotated by the operator.
+
+The auto-generated Secret has two keys:
+
+| Key | Value |
+|-----|-------|
+| `username` | `root` |
+| `password` | random 32-char alphanumeric string |
+
+To retrieve the generated password:
+
+```bash
+kubectl get secret my-cluster-auth -o jsonpath='{.data.password}' | base64 -d
+```
+
+The secret name is also recorded in the cluster status for discovery:
+
+```bash
+kubectl get surrealdbcluster my-cluster -o jsonpath='{.status.auth.generatedSecretName}'
+```
 
 ### `spec.storage`
 
