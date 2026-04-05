@@ -54,6 +54,9 @@ public static class KubernetesExtensions
     if (spec.Surrealdb.Auth is { RootUsername: not null })
       args.AddRange(["--user", spec.Surrealdb.Auth.RootUsername]);
 
+    if (spec.Tls?.Enabled == true)
+      args.AddRange(["--web-crt", "/etc/surrealdb/tls/tls.crt", "--web-key", "/etc/surrealdb/tls/tls.key"]);
+
     return args.ToArray();
   }
 
@@ -64,4 +67,6 @@ public static class KubernetesExtensions
   public static string GetServiceAccountName(string clusterName, SurrealDbCluster.ServiceAccountSpec sa) =>
     string.IsNullOrEmpty(sa.Name) ? clusterName : sa.Name;
   public static string GetIngressName(string clusterName) => $"{clusterName}-surrealdb";
+  public static string GetTlsSecretName(string clusterName, SurrealDbCluster.TlsSpec tls) =>
+    tls.SecretName ?? $"{clusterName}-tls";
 }
