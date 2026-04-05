@@ -125,7 +125,7 @@ status:
 
 ### SurrealDbClusterController
 Primary reconciler. Orchestrates all sub-resources:
-1. **TiKV reconciliation**: Creates/updates `TidbCluster` CR if `storage.backend == tikv`
+1. **TiKV reconciliation**: Creates/updates `Cluster`, `PDGroup`, and `TiKVGroup` CRs (TiDB Operator v2, `core.pingcap.com/v1alpha1`) if `storage.backend == tikv`
 2. **SurrealDB reconciliation**: Creates Deployment, Service, ServiceAccount
 3. **Ingress reconciliation**: Creates Ingress if enabled
 4. **Backup reconciliation**: Creates VolSync `ReplicationSource` if backup enabled
@@ -382,7 +382,7 @@ from "CRD not installed".
 
 | Webhook | Trigger | Checks |
 |---------|---------|--------|
-| `SurrealDbClusterValidationWebhook` | Create, Update | TiKV backend → TiDB Operator CRD present; TLS with `issuerRef` → cert-manager CRD present |
+| `SurrealDbClusterValidationWebhook` | Create, Update | TiKV backend → TiDB Operator v2 `Cluster` CRD present (`core.pingcap.com/v1alpha1`); TLS with `issuerRef` → cert-manager CRD present |
 | `BackupValidationWebhook` | Create | VolSync `ReplicationSource` CRD present; `BackupDestination` exists and `.status.ready`; cluster exists; backend ≠ Memory |
 | `BackupScheduleValidationWebhook` | Create | VolSync CRD present; `BackupDestination` exists and ready; cluster exists |
 | `BackupDestinationValidationWebhook` | Create, Update | Restic: `repositorySecretRef` secret exists, optional `passwordSecretRef` exists; Rclone: `rcloneConfigSecretRef` secret exists, `destinationPath` non-empty |
@@ -422,11 +422,11 @@ Run via `dotnet run --project` (not `dotnet test`) due to Microsoft.Testing.Plat
 |-------|---------|-----------------|
 | `SurrealDbClusterIntegrationTests` | memory | Deployment, Service, SA, ConfigMap creation; scale; cascade delete |
 | `RocksDbBackendTests` | rocksdb | Volume mount at `/data`, PVC reference, container args, status phase |
-| `TikvBackendTests` | tikv | TidbCluster CR creation, owner reference, spec, gate, cascade delete |
+| `TikvBackendTests` | tikv | TikvCluster/PDGroup/TiKVGroup CR creation, owner reference, spec, gate, cascade delete |
 
 Integration tests require `KUBECONFIG` to point at a live k0s cluster. RocksDB tests auto-skip
-when no default StorageClass is present. TiKV tests require TiDB Operator installed in
-`tidb-admin` namespace.
+when no default StorageClass is present. TiKV tests require TiDB Operator v2 installed
+(`kubectl apply -f bundle.yaml` from the `core.pingcap.com` releases).
 
 ## Implementation Notes
 
@@ -446,9 +446,17 @@ pre-provisioned volumes or advanced storage configurations.
 strategy (not `RollingUpdate`) to prevent two pods competing for the lock during upgrades.
 
 ### TiKV gate
-When `storage.backend: tikv`, the controller returns early with a 30-second requeue if the
-`TidbCluster` is not yet ready. The SurrealDB Deployment is only created once TiKV reports ready,
-preventing crash-loop restarts during initial provisioning.
+When `storage.backend: tikv`, the controller returns early with a 30-second requeue if either the
+`PDGroup` or `TiKVGroup` is not yet ready. The SurrealDB Deployment is only created once both
+components report ready, preventing crash-loop restarts during initial provisioning.
+
+The operator creates three TiDB Operator v2 CRs per cluster:
+
+| CR | Name pattern | API |
+|----|-------------|-----|
+| `Cluster` | `{name}-tikv` | `core.pingcap.com/v1alpha1` |
+| `PDGroup` | `{name}-pd` | `core.pingcap.com/v1alpha1` |
+| `TiKVGroup` | `{name}-tikv-group` | `core.pingcap.com/v1alpha1` |
 
 ### BackupReconciler status
 `BackupReconciler` is implemented as a static helper class but is not yet called from the
