@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -16,6 +16,7 @@
     <PackageReference Include="Cronos" />
     <PackageReference Include="KubeOps.Generator" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <PackageReference Include="KubeOps.Operator" />
+    <PackageReference Include="KubeOps.Operator.Web" />
     <PackageReference Include="KubeOps.KubernetesClient" />
     <ProjectReference Include="../SurrealDb.Operator.Crd/SurrealDb.Operator.Crd.csproj" />
   </ItemGroup>
