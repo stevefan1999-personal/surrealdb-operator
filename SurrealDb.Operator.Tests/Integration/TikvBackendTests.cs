@@ -43,7 +43,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace, ct),
       tc => tc is not null,
       "TikvCluster not created within timeout");
 
@@ -60,7 +60,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace, ct),
       pg => pg is not null,
       "TikvPDGroup not created within timeout");
 
@@ -77,7 +77,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace, ct),
       tg => tg is not null,
       "TikvTiKVGroup not created within timeout");
 
@@ -94,7 +94,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace, ct),
       tc => tc is not null,
       "TikvCluster not created before owner-ref test");
 
@@ -115,7 +115,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvPDGroup>(resourceName, Fixture.Namespace, ct),
       pg => pg is not null,
       "TikvPDGroup not created within timeout");
 
@@ -136,7 +136,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvTiKVGroup>(resourceName, Fixture.Namespace, ct),
       tg => tg is not null,
       "TikvTiKVGroup not created within timeout");
 
@@ -156,7 +156,7 @@ public class TikvBackendTests
     await CreateTikvClusterAsync(name);
 
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace, ct),
       cluster => cluster?.Status.Tikv is not null || cluster?.Status.Phase != ClusterPhase.Pending,
       "Status.Tikv not populated or phase not updated after reconcile");
 
@@ -172,7 +172,7 @@ public class TikvBackendTests
     await CreateTikvClusterAsync(name);
 
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace, ct),
       cluster => cluster is not null && cluster.Status.Phase != ClusterPhase.Pending,
       "Cluster phase never left Pending");
 
@@ -189,7 +189,7 @@ public class TikvBackendTests
 
     var resourceName = TikvReconciler.GetClusterName(name);
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace, ct),
       tc => tc is not null,
       "TikvCluster not created before delete test");
 
@@ -198,7 +198,7 @@ public class TikvBackendTests
     await Fixture.Client.DeleteAsync(cluster!);
 
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace),
+      ct => Fixture.Client.GetAsync<TikvCluster>(resourceName, Fixture.Namespace, ct),
       tc => tc is null,
       "TikvCluster not removed after cascade delete of SurrealDbCluster");
   }
@@ -234,16 +234,23 @@ public class TikvBackendTests
   }
 
   private static async Task WaitForAsync<T>(
-    Func<Task<T>> getValue,
+    Func<CancellationToken, Task<T>> getValue,
     Func<T, bool> condition,
     string timeoutMessage)
   {
-    var deadline = DateTimeOffset.UtcNow + ReconcileTimeout;
-    while (DateTimeOffset.UtcNow < deadline)
+    using var cts = new CancellationTokenSource(ReconcileTimeout);
+    while (!cts.Token.IsCancellationRequested)
     {
-      if (condition(await getValue()))
-        return;
-      await Task.Delay(PollInterval);
+      try
+      {
+        if (condition(await getValue(cts.Token)))
+          return;
+        await Task.Delay(PollInterval, cts.Token);
+      }
+      catch (OperationCanceledException) when (cts.Token.IsCancellationRequested)
+      {
+        break;
+      }
     }
     throw new TimeoutException(timeoutMessage);
   }
