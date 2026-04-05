@@ -50,16 +50,6 @@ spec:
                     format: int32
                     type: integer
                 type: object
-              backup:
-                nullable: true
-                properties:
-                  lastBackupTime:
-                    nullable: true
-                    type: string
-                  lastBackupStatus:
-                    nullable: true
-                    type: string
-                type: object
               tls:
                 nullable: true
                 properties:
@@ -272,43 +262,6 @@ spec:
                       type: string
                     nullable: true
                     type: array
-                type: object
-              backup:
-                nullable: true
-                properties:
-                  enabled:
-                    type: boolean
-                  schedule:
-                    type: string
-                  repositorySecretRef:
-                    nullable: true
-                    properties:
-                      name:
-                        type: string
-                      key:
-                        type: string
-                    type: object
-                  retain:
-                    properties:
-                      hourly:
-                        format: int32
-                        type: integer
-                      daily:
-                        format: int32
-                        type: integer
-                      weekly:
-                        format: int32
-                        type: integer
-                      monthly:
-                        format: int32
-                        type: integer
-                      yearly:
-                        format: int32
-                        type: integer
-                    type: object
-                  pruneIntervalDays:
-                    format: int32
-                    type: integer
                 type: object
               nodeSelector:
                 additionalProperties:
