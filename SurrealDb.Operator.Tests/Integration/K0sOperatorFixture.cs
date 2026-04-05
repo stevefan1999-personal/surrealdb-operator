@@ -37,6 +37,16 @@ public sealed class K0sOperatorFixture : IDisposable
 
   public void Dispose()
   {
+    // Delete all test CRs while the operator is still running so KubeOps finalizers are
+    // processed synchronously. Without this, the namespace gets stuck in Terminating because
+    // finalizers on CRs are never removed after the operator stops.
+    try
+    {
+      RunKubectl(
+        $"delete surrealdbclusters --all --namespace {Namespace} --wait=true --timeout=30s");
+    }
+    catch { /* best-effort — may already be gone */ }
+
     _host.StopAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
     _host.Dispose();
     try { RunKubectl($"delete namespace {Namespace} --ignore-not-found"); }
@@ -45,16 +55,17 @@ public sealed class K0sOperatorFixture : IDisposable
 
   private static void EnsureClusterAccessible()
   {
-    using var p = StartProcess("kubectl", "cluster-info");
+    using var p = StartKubectl("cluster-info");
     p.WaitForExit();
     if (p.ExitCode != 0)
       throw new InvalidOperationException(
-        "k0s cluster is not accessible. Ensure k0s is running and kubectl is configured.");
+        "Cluster is not accessible. Set KUBECONFIG before running integration tests " +
+        "(e.g. KUBECONFIG=/var/lib/k0s/pki/admin.conf dotnet run ...).");
   }
 
   private static void RunKubectl(string arguments)
   {
-    using var p = StartProcess("kubectl", arguments);
+    using var p = StartKubectl(arguments);
     p.WaitForExit();
     if (p.ExitCode != 0)
     {
@@ -63,8 +74,8 @@ public sealed class K0sOperatorFixture : IDisposable
     }
   }
 
-  private static Process StartProcess(string fileName, string arguments) =>
-    Process.Start(new ProcessStartInfo(fileName, arguments)
+  private static Process StartKubectl(string arguments) =>
+    Process.Start(new ProcessStartInfo("kubectl", arguments)
     {
       RedirectStandardOutput = true,
       RedirectStandardError = true,
