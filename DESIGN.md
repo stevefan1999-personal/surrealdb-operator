@@ -174,7 +174,7 @@ Test framework: **TUnit 1.0.0** with NSubstitute for mocking.
 - Status computation tests
 
 ### Integration Tests
-- Deploy to local k0s cluster (`k0s kubectl`)
+- Deploy to local k0s cluster (`kubectl`)
 - Create SurrealDbCluster CR and verify all resources created
 - Test scaling operations
 - Test backup creation
