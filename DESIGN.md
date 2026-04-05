@@ -221,6 +221,71 @@ When `spec.backup.enabled: true`:
 For TiKV-backed clusters, backups target the TiKV PVCs (data lives in TiKV, not SurrealDB).
 For file-backed clusters, backups target the SurrealDB data PVC.
 
+## TLS Design
+
+When `spec.tls.enabled: true`, the operator enables HTTPS on the SurrealDB HTTP/WebSocket port
+by injecting `--web-crt` and `--web-key` flags and mounting a TLS Secret as a volume.
+
+### Two TLS Modes
+
+#### Mode 1: cert-manager-managed Certificate (recommended)
+
+When `spec.tls.issuerRef` is set, the operator creates a cert-manager `Certificate` CR:
+
+```yaml
+tls:
+  enabled: true
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - surrealdb.example.com
+  secretName: surrealdb-tls-secret   # optional; defaults to <cluster-name>-tls
+```
+
+cert-manager provisions the Secret automatically and renews the certificate before expiry.
+The operator mounts the Secret into the SurrealDB pod and passes `--web-crt`/`--web-key` to
+`surreal start`.
+
+#### Mode 2: BYO Secret
+
+When `spec.tls.issuerRef` is absent but `spec.tls.secretName` is set, the operator assumes the
+Secret is pre-existing (user-managed or from an external certificate source) and mounts it
+directly without creating a `Certificate` CR.
+
+```yaml
+tls:
+  enabled: true
+  secretName: my-existing-tls-secret
+```
+
+### Reconciliation Steps (TLS path)
+
+The TLS reconciliation is inserted between Ingress and Status in the reconcile loop:
+
+1. If `spec.tls.enabled && spec.tls.issuerRef != null` → create/update `Certificate` CR
+2. Check TLS Secret exists and contains `tls.crt` / `tls.key`
+3. Inject TLS volume + volumeMount into Deployment spec
+4. Add `--web-crt=/tls/tls.crt --web-key=/tls/tls.key` to container args
+5. Update `status.tls` from `Certificate.status`
+
+### Ingress + cert-manager
+
+When both `spec.ingress.enabled: true` and `spec.tls.enabled: true`, the operator annotates
+the Ingress with `cert-manager.io/cluster-issuer` (or `cert-manager.io/issuer` for namespaced
+issuers). This triggers cert-manager's Ingress shim, which auto-creates the `Certificate` CR
+without the operator needing to do so explicitly.
+
+### Status
+
+```yaml
+status:
+  tls:
+    ready: true
+    notAfter: "2026-07-04T06:00:00Z"
+    renewalTime: "2026-06-19T06:00:00Z"
+```
+
 ## Testing Strategy
 
 Test framework: **TUnit 1.0.0** with NSubstitute for mocking.
