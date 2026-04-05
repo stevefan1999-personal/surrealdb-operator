@@ -26,6 +26,9 @@ public sealed class K0sOperatorFixture : IDisposable
     EnsureProxyBypass();
     EnsureClusterAccessible();
     RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/surrealdbcluster-crd.yaml")}\"");
+    RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/backup-destination-crd.yaml")}\"");
+    RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/backup-crd.yaml")}\"");
+    RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/backup-schedule-crd.yaml")}\"");
     RunKubectl($"create namespace {Namespace}");
 
     var builder = Host.CreateApplicationBuilder();
