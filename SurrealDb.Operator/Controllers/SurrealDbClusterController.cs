@@ -1,0 +1,410 @@
+using k8s.Models;
+using KubeOps.Abstractions.Rbac;
+using KubeOps.Abstractions.Reconciliation;
+using KubeOps.Abstractions.Reconciliation.Controller;
+using KubeOps.KubernetesClient;
+using SurrealDb.Operator.Crd;
+using SurrealDb.Operator.Extensions;
+using Microsoft.Extensions.Logging;
+
+namespace SurrealDb.Operator.Controllers;
+
+[EntityRbac(typeof(SurrealDbCluster), Verbs = RbacVerb.All)]
+public class SurrealDbClusterController(
+  IKubernetesClient client,
+  ILogger<SurrealDbClusterController> logger
+) : IEntityController<SurrealDbCluster>
+{
+  public async Task<ReconciliationResult<SurrealDbCluster>> ReconcileAsync(
+    SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var name = entity.Metadata.Name;
+    logger.LogInformation("Reconciling SurrealDbCluster {Namespace}/{Name}", ns, name);
+
+    if (entity.Spec.ServiceAccount.Create)
+      await ReconcileServiceAccount(entity, ct);
+
+    await ReconcileConfigMap(entity, ct);
+    await ReconcileDeployment(entity, ct);
+    await ReconcileService(entity, ct);
+
+    if (entity.Spec.Ingress.Enabled)
+      await ReconcileIngress(entity, ct);
+
+    await UpdateStatus(entity, ct);
+
+    return ReconciliationResult<SurrealDbCluster>.Success(entity, TimeSpan.FromMinutes(5));
+  }
+
+  public Task<ReconciliationResult<SurrealDbCluster>> DeletedAsync(
+    SurrealDbCluster entity, CancellationToken ct)
+  {
+    logger.LogInformation(
+      "SurrealDbCluster {Namespace}/{Name} deleted",
+      entity.Metadata.NamespaceProperty,
+      entity.Metadata.Name);
+    return Task.FromResult(ReconciliationResult<SurrealDbCluster>.Success(entity));
+  }
+
+  private async Task ReconcileServiceAccount(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var saName = KubernetesExtensions.GetServiceAccountName(entity.Metadata.Name, entity.Spec.ServiceAccount);
+    var labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name);
+
+    var existing = await client.GetAsync<V1ServiceAccount>(saName, ns, ct);
+    if (existing != null)
+      return;
+
+    var sa = new V1ServiceAccount
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = saName,
+        NamespaceProperty = ns,
+        Labels = labels,
+        OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+      },
+    };
+    await client.CreateAsync(sa, ct);
+    logger.LogInformation("Created ServiceAccount {Name}", saName);
+  }
+
+  private async Task ReconcileConfigMap(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var cmName = KubernetesExtensions.GetConfigMapName(entity.Metadata.Name);
+    var labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name, "config");
+
+    var data = new Dictionary<string, string>
+    {
+      ["log-level"] = entity.Spec.Surrealdb.LogLevel,
+      ["storage-backend"] = entity.Spec.Storage.Backend.ToString().ToLowerInvariant(),
+      ["port"] = entity.Spec.Surrealdb.Port.ToString(),
+    };
+
+    var existing = await client.GetAsync<V1ConfigMap>(cmName, ns, ct);
+    if (existing == null)
+    {
+      var cm = new V1ConfigMap
+      {
+        Metadata = new V1ObjectMeta
+        {
+          Name = cmName,
+          NamespaceProperty = ns,
+          Labels = labels,
+          OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+        },
+        Data = data,
+      };
+      await client.CreateAsync(cm, ct);
+      logger.LogInformation("Created ConfigMap {Name}", cmName);
+    }
+    else
+    {
+      existing.Data = data;
+      await client.UpdateAsync(existing, ct);
+    }
+  }
+
+  private async Task ReconcileDeployment(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var depName = KubernetesExtensions.GetDeploymentName(entity.Metadata.Name);
+    var labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name, "surrealdb");
+    var spec = entity.Spec;
+    var surrealSpec = spec.Surrealdb;
+    var saName = spec.ServiceAccount.Create
+      ? KubernetesExtensions.GetServiceAccountName(entity.Metadata.Name, spec.ServiceAccount)
+      : "default";
+
+    var envVars = BuildEnvVars(surrealSpec);
+    if (spec.ExtraEnv is { Count: > 0 })
+      envVars.AddRange(spec.ExtraEnv);
+
+    var volumeMounts = new List<V1VolumeMount>();
+    if (spec.Storage.Backend == StorageBackend.RocksDb)
+      volumeMounts.Add(new V1VolumeMount { Name = "data", MountPath = "/data" });
+    if (spec.ExtraVolumeMounts is { Count: > 0 })
+      volumeMounts.AddRange(spec.ExtraVolumeMounts);
+
+    var volumes = new List<V1Volume>();
+    if (spec.Storage.Backend == StorageBackend.RocksDb && spec.Storage.Persistence is { Enabled: true })
+    {
+      volumes.Add(new V1Volume
+      {
+        Name = "data",
+        PersistentVolumeClaim = new V1PersistentVolumeClaimVolumeSource
+        {
+          ClaimName = $"{entity.Metadata.Name}-data",
+        },
+      });
+    }
+    if (spec.ExtraVolumes is { Count: > 0 })
+      volumes.AddRange(spec.ExtraVolumes);
+
+    var container = new V1Container
+    {
+      Name = "surrealdb",
+      Image = surrealSpec.Image.FullImage,
+      ImagePullPolicy = surrealSpec.Image.PullPolicy,
+      Args = KubernetesExtensions.BuildSurrealDbArgs(spec),
+      Ports = [new V1ContainerPort { ContainerPort = surrealSpec.Port, Name = "http" }],
+      Env = envVars.Count > 0 ? envVars : null,
+      VolumeMounts = volumeMounts.Count > 0 ? volumeMounts : null,
+      Resources = surrealSpec.Resources,
+      SecurityContext = spec.SecurityContext,
+      LivenessProbe = new V1Probe
+      {
+        HttpGet = new V1HTTPGetAction { Path = "/health", Port = surrealSpec.Port },
+        InitialDelaySeconds = 15,
+        PeriodSeconds = 20,
+      },
+      ReadinessProbe = new V1Probe
+      {
+        HttpGet = new V1HTTPGetAction { Path = "/health", Port = surrealSpec.Port },
+        InitialDelaySeconds = 5,
+        PeriodSeconds = 10,
+      },
+    };
+
+    var containers = new List<V1Container> { container };
+    if (spec.ExtraContainers is { Count: > 0 })
+      containers.AddRange(spec.ExtraContainers);
+
+    var podSpec = new V1PodSpec
+    {
+      ServiceAccountName = saName,
+      Containers = containers,
+      InitContainers = spec.InitContainers,
+      Volumes = volumes.Count > 0 ? volumes : null,
+      NodeSelector = spec.NodeSelector,
+      Tolerations = spec.Tolerations,
+      Affinity = spec.Affinity,
+      SecurityContext = spec.PodSecurityContext,
+    };
+
+    var podTemplate = new V1PodTemplateSpec
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Labels = labels,
+        Annotations = spec.PodAnnotations,
+      },
+      Spec = podSpec,
+    };
+
+    var deploymentSpec = new V1DeploymentSpec
+    {
+      Replicas = surrealSpec.Replicas,
+      Selector = new V1LabelSelector { MatchLabels = labels },
+      Template = podTemplate,
+      Strategy = new V1DeploymentStrategy { Type = spec.UpdateStrategy.Type },
+    };
+
+    var existing = await client.GetAsync<V1Deployment>(depName, ns, ct);
+    if (existing == null)
+    {
+      var deployment = new V1Deployment
+      {
+        Metadata = new V1ObjectMeta
+        {
+          Name = depName,
+          NamespaceProperty = ns,
+          Labels = labels,
+          OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+        },
+        Spec = deploymentSpec,
+      };
+      await client.CreateAsync(deployment, ct);
+      logger.LogInformation("Created Deployment {Name}", depName);
+    }
+    else
+    {
+      existing.Spec = deploymentSpec;
+      await client.UpdateAsync(existing, ct);
+    }
+  }
+
+  private async Task ReconcileService(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var svcName = KubernetesExtensions.GetServiceName(entity.Metadata.Name);
+    var labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name, "surrealdb");
+    var svcSpec = entity.Spec.Service;
+
+    var existing = await client.GetAsync<V1Service>(svcName, ns, ct);
+    if (existing != null)
+      return;
+
+    var service = new V1Service
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = svcName,
+        NamespaceProperty = ns,
+        Labels = labels,
+        OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+      },
+      Spec = new V1ServiceSpec
+      {
+        Type = svcSpec.Type,
+        Selector = labels,
+        Ports =
+        [
+          new V1ServicePort
+          {
+            Name = "http",
+            Port = svcSpec.Port,
+            TargetPort = entity.Spec.Surrealdb.Port,
+            Protocol = "TCP",
+          },
+        ],
+      },
+    };
+    await client.CreateAsync(service, ct);
+    logger.LogInformation("Created Service {Name}", svcName);
+  }
+
+  private async Task ReconcileIngress(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var ingressName = KubernetesExtensions.GetIngressName(entity.Metadata.Name);
+    var labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name);
+    var ingressSpec = entity.Spec.Ingress;
+    var svcName = KubernetesExtensions.GetServiceName(entity.Metadata.Name);
+    var svcPort = entity.Spec.Service.Port;
+
+    var rules = ingressSpec.Hosts?
+      .Select(h => new V1IngressRule
+      {
+        Host = h.Host,
+        Http = new V1HTTPIngressRuleValue
+        {
+          Paths = h.Paths
+            .Select(p => new V1HTTPIngressPath
+            {
+              Path = p.Path,
+              PathType = p.PathType,
+              Backend = new V1IngressBackend
+              {
+                Service = new V1IngressServiceBackend
+                {
+                  Name = svcName,
+                  Port = new V1ServiceBackendPort { Number = svcPort },
+                },
+              },
+            })
+            .ToList(),
+        },
+      })
+      .ToList();
+
+    var k8sIngressSpec = new V1IngressSpec
+    {
+      IngressClassName = ingressSpec.ClassName,
+      Rules = rules,
+      Tls = ingressSpec.Tls,
+    };
+
+    var existing = await client.GetAsync<V1Ingress>(ingressName, ns, ct);
+    if (existing == null)
+    {
+      var ingress = new V1Ingress
+      {
+        Metadata = new V1ObjectMeta
+        {
+          Name = ingressName,
+          NamespaceProperty = ns,
+          Labels = labels,
+          OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+        },
+        Spec = k8sIngressSpec,
+      };
+      await client.CreateAsync(ingress, ct);
+      logger.LogInformation("Created Ingress {Name}", ingressName);
+    }
+    else
+    {
+      existing.Spec = k8sIngressSpec;
+      await client.UpdateAsync(existing, ct);
+    }
+  }
+
+  private async Task UpdateStatus(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var depName = KubernetesExtensions.GetDeploymentName(entity.Metadata.Name);
+
+    var deployment = await client.GetAsync<V1Deployment>(depName, ns, ct);
+    var readyReplicas = deployment?.Status?.ReadyReplicas ?? 0;
+    var desiredReplicas = entity.Spec.Surrealdb.Replicas;
+
+    entity.Status.Surrealdb = new SurrealDbCluster.SurrealDbReplicaStatus
+    {
+      Replicas = deployment?.Status?.Replicas ?? 0,
+      ReadyReplicas = readyReplicas,
+    };
+
+    entity.Status.Phase = readyReplicas >= desiredReplicas ? ClusterPhase.Running : ClusterPhase.Provisioning;
+
+    entity.Status.Conditions = ComputeConditions(readyReplicas, desiredReplicas, DateTime.UtcNow);
+
+    await client.UpdateStatusAsync(entity, ct);
+  }
+
+  private static List<V1Condition> ComputeConditions(int readyReplicas, int desiredReplicas, DateTime now)
+  {
+    var ready = readyReplicas >= desiredReplicas;
+    return
+    [
+      new V1Condition
+      {
+        Type = "Ready",
+        Status = ready ? "True" : "False",
+        Reason = ready ? "AllReplicasReady" : "ReplicasNotReady",
+        Message = ready
+          ? "All SurrealDB replicas are ready"
+          : $"Waiting for replicas: {readyReplicas}/{desiredReplicas} ready",
+        LastTransitionTime = now,
+      },
+      new V1Condition
+      {
+        Type = "Progressing",
+        Status = !ready ? "True" : "False",
+        Reason = !ready ? "ReplicasProgressing" : "NewReplicaSetAvailable",
+        Message = !ready ? "Deployment is progressing" : "Deployment has minimum availability",
+        LastTransitionTime = now,
+      },
+    ];
+  }
+
+  private static List<V1EnvVar> BuildEnvVars(SurrealDbCluster.SurrealDbSpec spec)
+  {
+    var env = new List<V1EnvVar>();
+
+    if (spec.Auth == null)
+      return env;
+
+    env.Add(new V1EnvVar { Name = "SURREAL_USER", Value = spec.Auth.RootUsername });
+
+    if (spec.Auth.RootPasswordSecretRef != null)
+    {
+      env.Add(new V1EnvVar
+      {
+        Name = "SURREAL_PASS",
+        ValueFrom = new V1EnvVarSource
+        {
+          SecretKeyRef = new V1SecretKeySelector
+          {
+            Name = spec.Auth.RootPasswordSecretRef.Name,
+            Key = spec.Auth.RootPasswordSecretRef.Key,
+          },
+        },
+      });
+    }
+
+    return env;
+  }
+}
