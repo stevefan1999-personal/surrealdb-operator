@@ -32,11 +32,11 @@ public class SurrealDbClusterValidationWebhook(
       if (!await IsCrdInstalledAsync<TikvCluster>(ns, ct))
       {
         logger.LogWarning(
-          "SurrealDbCluster {Name}: denied — TiDB Operator not installed",
+          "SurrealDbCluster {Name}: denied — TiDB Operator v2 not installed",
           entity.Metadata.Name);
         return Fail(
-          "TiDB Operator is not installed. " +
-          "Install tidb-operator before using storage.backend=tikv.");
+          "TiDB Operator v2 is not installed. " +
+          "Install tidb-operator v2 before using storage.backend=tikv.");
       }
     }
 
