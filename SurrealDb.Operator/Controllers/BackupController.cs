@@ -1,0 +1,309 @@
+using System.Net;
+using k8s.Autorest;
+using k8s.Models;
+using KubeOps.Abstractions.Rbac;
+using KubeOps.Abstractions.Reconciliation;
+using KubeOps.Abstractions.Reconciliation.Controller;
+using KubeOps.KubernetesClient;
+using Microsoft.Extensions.Logging;
+using SurrealDb.Operator.Crd;
+using SurrealDb.Operator.Crd.External;
+using SurrealDb.Operator.Extensions;
+
+namespace SurrealDb.Operator.Controllers;
+
+[EntityRbac(typeof(Backup), Verbs = RbacVerb.All)]
+[EntityRbac(typeof(BackupDestination), Verbs = RbacVerb.Get)]
+[EntityRbac(typeof(SurrealDbCluster), Verbs = RbacVerb.Get)]
+[EntityRbac(typeof(V1Deployment), Verbs = RbacVerb.Get | RbacVerb.Update)]
+[EntityRbac(typeof(ReplicationSource), Verbs = RbacVerb.All)]
+public class BackupController(
+  IKubernetesClient client,
+  ILogger<BackupController> logger
+) : IEntityController<Backup>
+{
+  // Label placed on owned ReplicationSources to allow listing them by backup name.
+  private const string BackupLabel = "surrealdb.io/backup";
+
+  private static readonly TimeSpan ShortRequeue = TimeSpan.FromSeconds(30);
+  private static readonly TimeSpan NormalRequeue = TimeSpan.FromMinutes(5);
+  private static readonly TimeSpan BackupTimeout = TimeSpan.FromHours(1);
+
+  public async Task<ReconciliationResult<Backup>> ReconcileAsync(
+    Backup entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    logger.LogInformation("Reconciling Backup {Namespace}/{Name} phase={Phase}",
+      ns, entity.Metadata.Name, entity.Status.Phase);
+
+    return entity.Status.Phase switch
+    {
+      BackupPhase.Waiting    => await ReconcileWaitingAsync(entity, ns, ct),
+      BackupPhase.InProgress => await ReconcileInProgressAsync(entity, ns, ct),
+      BackupPhase.Active     => await ReconcileActiveAsync(entity, ns, ct),
+      // Expired, Failed, NonExistent are terminal — requeue for periodic expiry checks only.
+      _                      => ReconciliationResult<Backup>.Success(entity, NormalRequeue),
+    };
+  }
+
+  public Task<ReconciliationResult<Backup>> DeletedAsync(
+    Backup entity, CancellationToken ct)
+  {
+    logger.LogInformation("Backup {Namespace}/{Name} deleted",
+      entity.Metadata.NamespaceProperty, entity.Metadata.Name);
+    // Owner references on ReplicationSources handle cascading delete automatically.
+    return Task.FromResult(ReconciliationResult<Backup>.Success(entity));
+  }
+
+  // ─── Waiting ──────────────────────────────────────────────────────────────
+
+  private async Task<ReconciliationResult<Backup>> ReconcileWaitingAsync(
+    Backup entity, string? ns, CancellationToken ct)
+  {
+    var destination = await client.GetAsync<BackupDestination>(entity.Spec.DestinationRef.Name, ns, ct);
+    if (destination == null)
+      return await FailAsync(entity,
+        $"BackupDestination '{entity.Spec.DestinationRef.Name}' not found", ct);
+
+    if (!destination.Status.Ready)
+    {
+      logger.LogInformation("Backup {Name}: destination not ready, requeueing", entity.Metadata.Name);
+      return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
+    }
+
+    var cluster = await client.GetAsync<SurrealDbCluster>(entity.Spec.ClusterRef.Name, ns, ct);
+    if (cluster == null)
+      return await FailAsync(entity,
+        $"SurrealDbCluster '{entity.Spec.ClusterRef.Name}' not found", ct);
+
+    if (cluster.Spec.Storage.Backend == StorageBackend.Memory)
+      return await FailAsync(entity, "Backup not supported for memory backend", ct);
+
+    entity.Status.Phase = BackupPhase.InProgress;
+    entity.Status.StartedAt = DateTime.UtcNow;
+    entity.Status.Message = "Backup in progress";
+
+    try
+    {
+      switch (cluster.Spec.Storage.Backend)
+      {
+        case StorageBackend.RocksDb:
+          await FreezeDeploymentAsync(cluster, ns, ct);
+          await EnsureReplicationSourceAsync(entity, entity.Metadata.Name,
+            $"{cluster.Metadata.Name}-data", destination, ns, ct);
+          break;
+
+        case StorageBackend.TiKV:
+          await EnsureTikvReplicationSourcesAsync(entity, cluster, destination, ns, ct);
+          break;
+      }
+    }
+    catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+    {
+      logger.LogWarning("VolSync not installed — cannot create ReplicationSource for Backup {Name}",
+        entity.Metadata.Name);
+      // Deployment may already be frozen; restore before failing.
+      await UnfreezeDeploymentIfNeededAsync(cluster, ns, ct);
+      return await FailAsync(entity,
+        "VolSync CRDs not installed. Deploy VolSync to enable backups.", ct);
+    }
+
+    await client.UpdateStatusAsync(entity, ct);
+    return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
+  }
+
+  private async Task FreezeDeploymentAsync(SurrealDbCluster cluster, string? ns, CancellationToken ct)
+  {
+    var depName = KubernetesExtensions.GetDeploymentName(cluster.Metadata.Name);
+    var deployment = await client.GetAsync<V1Deployment>(depName, ns, ct);
+    // Skip if already at 0 (idempotent on retry) or if deployment not found.
+    if (deployment is not { Spec.Replicas: > 0 })
+      return;
+
+    deployment.Spec.Replicas = 0;
+    await client.UpdateAsync(deployment, ct);
+    logger.LogInformation("Scaled Deployment {Name} to 0 for backup freeze", depName);
+  }
+
+  private async Task UnfreezeDeploymentIfNeededAsync(SurrealDbCluster cluster, string? ns, CancellationToken ct)
+  {
+    if (cluster.Spec.Storage.Backend != StorageBackend.RocksDb)
+      return;
+
+    var depName = KubernetesExtensions.GetDeploymentName(cluster.Metadata.Name);
+    var deployment = await client.GetAsync<V1Deployment>(depName, ns, ct);
+    if (deployment == null || deployment.Spec.Replicas != 0)
+      return;
+
+    // Restore to the desired replica count from the cluster spec.
+    var desired = cluster.Spec.Surrealdb.Replicas;
+    deployment.Spec.Replicas = desired;
+    await client.UpdateAsync(deployment, ct);
+    logger.LogInformation("Restored Deployment {Name} to {Replicas} replicas after backup", depName, desired);
+  }
+
+  private async Task EnsureTikvReplicationSourcesAsync(
+    Backup entity, SurrealDbCluster cluster, BackupDestination destination, string? ns, CancellationToken ct)
+  {
+    var tidbClusterName = TikvReconciler.GetTidbClusterName(cluster.Metadata.Name);
+    var replicas = cluster.Spec.Storage.Tikv?.TikvReplicas ?? 3;
+    for (var i = 0; i < replicas; i++)
+    {
+      var pvcName = $"storage-{tidbClusterName}-tikv-{i}";
+      var rsName = $"{entity.Metadata.Name}-{i}";
+      await EnsureReplicationSourceAsync(entity, rsName, pvcName, destination, ns, ct);
+    }
+  }
+
+  private async Task EnsureReplicationSourceAsync(
+    Backup entity, string rsName, string sourcePvc,
+    BackupDestination destination, string? ns, CancellationToken ct)
+  {
+    var desired = BuildReplicationSource(entity, rsName, sourcePvc, destination, ns);
+    var existing = await client.GetAsync<ReplicationSource>(rsName, ns, ct);
+    if (existing == null)
+    {
+      await client.CreateAsync(desired, ct);
+      logger.LogInformation("Created ReplicationSource {Namespace}/{Name}", ns, rsName);
+    }
+    else
+    {
+      existing.Spec = desired.Spec;
+      await client.UpdateAsync(existing, ct);
+    }
+  }
+
+  private static ReplicationSource BuildReplicationSource(
+    Backup entity, string rsName, string sourcePvc,
+    BackupDestination destination, string? ns)
+  {
+    var spec = new ReplicationSource.ReplicationSourceSpec
+    {
+      SourcePVC = sourcePvc,
+      // The backup's own name is the manual trigger token — unique within the namespace.
+      Trigger = new ReplicationSource.TriggerSpec { Manual = entity.Metadata.Name },
+    };
+
+    if (destination.Spec.Method == BackupMethod.Restic && destination.Spec.Restic != null)
+    {
+      spec.Restic = new ReplicationSource.ResticSpec
+      {
+        Repository = destination.Spec.Restic.RepositorySecretRef?.Name,
+        PruneIntervalDays = destination.Spec.Restic.PruneIntervalDays,
+      };
+    }
+    else if (destination.Spec.Method == BackupMethod.Rclone && destination.Spec.Rclone != null)
+    {
+      spec.Rclone = new ReplicationSource.RcloneSpec
+      {
+        RcloneConfig = destination.Spec.Rclone.RcloneConfigSecretRef?.Name,
+        RcloneDestPath = destination.Spec.Rclone.DestinationPath,
+      };
+    }
+
+    return new ReplicationSource
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = rsName,
+        NamespaceProperty = ns,
+        Labels = new Dictionary<string, string>
+        {
+          [KubernetesExtensions.ManagedByLabel] = KubernetesExtensions.ManagedByValue,
+          [BackupLabel] = entity.Metadata.Name,
+        },
+        OwnerReferences = [CreateOwnerReference(entity)],
+      },
+      Spec = spec,
+    };
+  }
+
+  // ─── InProgress ───────────────────────────────────────────────────────────
+
+  private async Task<ReconciliationResult<Backup>> ReconcileInProgressAsync(
+    Backup entity, string? ns, CancellationToken ct)
+  {
+    if (entity.Status.StartedAt.HasValue &&
+        DateTime.UtcNow - entity.Status.StartedAt.Value > BackupTimeout)
+    {
+      var cluster = await client.GetAsync<SurrealDbCluster>(entity.Spec.ClusterRef.Name, ns, ct);
+      if (cluster != null)
+        await UnfreezeDeploymentIfNeededAsync(cluster, ns, ct);
+      return await FailAsync(entity, "Backup timed out after 60 minutes", ct);
+    }
+
+    IList<ReplicationSource> sources;
+    try
+    {
+      sources = await client.ListAsync<ReplicationSource>(
+        ns,
+        labelSelector: $"{BackupLabel}={entity.Metadata.Name}",
+        cancellationToken: ct);
+    }
+    catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+    {
+      return await FailAsync(entity, "VolSync CRDs not installed", ct);
+    }
+
+    if (sources.Count == 0)
+      return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
+
+    // Completion: all owned ReplicationSources have lastManualSync == our trigger token.
+    var allComplete = sources.All(rs => rs.Status?.LastManualSync == entity.Metadata.Name);
+    if (!allComplete)
+      return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
+
+    entity.Status.Phase = BackupPhase.Active;
+    entity.Status.CompletedAt = DateTime.UtcNow;
+    entity.Status.Message = "Backup completed successfully";
+    // Use the first RS name as a stable identifier (snapshotId is RS-specific for Restic).
+    entity.Status.SnapshotId = sources[0].Metadata.Name;
+
+    var clusterForUnfreeze = await client.GetAsync<SurrealDbCluster>(entity.Spec.ClusterRef.Name, ns, ct);
+    if (clusterForUnfreeze != null)
+      await UnfreezeDeploymentIfNeededAsync(clusterForUnfreeze, ns, ct);
+
+    await client.UpdateStatusAsync(entity, ct);
+    return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+  }
+
+  // ─── Active ───────────────────────────────────────────────────────────────
+
+  private async Task<ReconciliationResult<Backup>> ReconcileActiveAsync(
+    Backup entity, string? ns, CancellationToken ct)
+  {
+    if (entity.Spec.ExpiresAt.HasValue && entity.Spec.ExpiresAt.Value < DateTime.UtcNow)
+    {
+      entity.Status.Phase = BackupPhase.Expired;
+      entity.Status.Message = "Backup has expired";
+      await client.UpdateStatusAsync(entity, ct);
+    }
+
+    return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  private async Task<ReconciliationResult<Backup>> FailAsync(
+    Backup entity, string message, CancellationToken ct)
+  {
+    logger.LogWarning("Backup {Namespace}/{Name} failed: {Message}",
+      entity.Metadata.NamespaceProperty, entity.Metadata.Name, message);
+    entity.Status.Phase = BackupPhase.Failed;
+    entity.Status.Message = message;
+    entity.Status.CompletedAt ??= DateTime.UtcNow;
+    await client.UpdateStatusAsync(entity, ct);
+    return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+  }
+
+  private static V1OwnerReference CreateOwnerReference(Backup entity) =>
+    new()
+    {
+      ApiVersion = entity.ApiVersion,
+      Kind = entity.Kind,
+      Name = entity.Metadata.Name,
+      Uid = entity.Metadata.Uid,
+      Controller = true,
+      BlockOwnerDeletion = true,
+    };
+}
