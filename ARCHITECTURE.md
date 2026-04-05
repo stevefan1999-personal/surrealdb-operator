@@ -77,6 +77,25 @@ SurrealDbCluster CR created/updated
 > but is not yet wired into the controller's reconcile loop. VolSync integration is scaffolded
 > for a future release.
 
+## Networking
+
+The operator always creates a Kubernetes `Service` for every `SurrealDbCluster`. An optional `Ingress`
+is created when `spec.ingress.enabled = true`.
+
+| Resource | When created | Default type |
+|----------|--------------|--------------|
+| Service  | Always       | `ClusterIP` (overridable via `spec.surrealdb.serviceType`) |
+| Ingress  | `spec.ingress.enabled = true` | Depends on IngressClass |
+
+Both resources carry owner references pointing at the parent `SurrealDbCluster`, so they are
+garbage-collected automatically when the CR is deleted (Kubernetes cascading deletion).
+
+For local development access from outside the cluster, use `kubectl port-forward`:
+
+```bash
+kubectl port-forward svc/<cluster-name>-surrealdb 8000
+```
+
 ## Project Structure
 
 ```
