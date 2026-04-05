@@ -166,13 +166,15 @@ For file-backed clusters, backups target the SurrealDB data PVC.
 
 ## Testing Strategy
 
+Test framework: **TUnit 1.0.0** with NSubstitute for mocking.
+
 ### Unit Tests
 - Controller reconciliation logic with mocked Kubernetes client
 - CRD validation and default value tests
 - Status computation tests
 
 ### Integration Tests
-- Deploy to local k0s cluster
+- Deploy to local k0s cluster (`k0s kubectl`)
 - Create SurrealDbCluster CR and verify all resources created
 - Test scaling operations
 - Test backup creation
