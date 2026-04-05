@@ -1,0 +1,42 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: surrealdb-operator
+  labels:
+    app.kubernetes.io/name: surrealdb-operator
+    app.kubernetes.io/component: operator
+rules:
+  # SurrealDB CRDs
+  - apiGroups: ["surrealdb.io"]
+    resources: ["surrealdbclusters", "surrealdbclusters/status"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Core: namespaces, service accounts, services, configmaps, secrets, events
+  - apiGroups: [""]
+    resources: ["namespaces", "serviceaccounts", "services", "configmaps", "secrets", "events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Workloads
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Ingress
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # TiDB Operator — TiKV backend
+  - apiGroups: ["pingcap.com"]
+    resources: ["tidbclusters"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # VolSync — backup integration
+  - apiGroups: ["volsync.backube"]
+    resources: ["replicationsources"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Leader election
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
