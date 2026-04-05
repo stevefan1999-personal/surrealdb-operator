@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+      ACTOR: ${{ github.actor }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore SurrealDb.Operator.slnx
+
+      - name: Build
+        run: dotnet build SurrealDb.Operator.slnx --no-restore -c Release
+
+      - name: Test
+        run: dotnet test SurrealDb.Operator.slnx --no-build -c Release
+
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Publish multi-arch container image
+        # ContainerRuntimeIdentifiers in csproj covers linux-musl-x64 and linux-musl-arm64.
+        # dotnet publish with EnableSdkContainerSupport pushes both and creates a manifest list.
+        run: |
+          dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
+            -c Release \
+            /p:ContainerImageTag="$TAG"
+
+      - name: Package CRD and deploy manifests
+        run: |
+          mkdir -p release-artifacts
+          cp deploy/crds/*.yaml release-artifacts/
+          tar -czf "release-artifacts/deploy-${TAG}.tar.gz" deploy/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-artifacts/*.yaml
+            release-artifacts/*.tar.gz
+          generate_release_notes: true
