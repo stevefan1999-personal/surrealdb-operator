@@ -28,13 +28,16 @@ run:
     KUBECONFIG=/var/lib/k0s/pki/admin.conf \
         dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 
-# Generate CRD YAML via KubeOps CLI; keeps only our CRD, discards external stubs
+# Generate CRD YAML via KubeOps CLI; keeps only our CRDs, discards external stubs
 gen-crds:
     dotnet tool restore
     dotnet kubeops generate op surrealdb-operator \
         SurrealDb.Operator/SurrealDb.Operator.csproj \
         --out deploy/crds/generated/
     cp deploy/crds/generated/surrealdbclusters_surrealdb_io.yaml deploy/crds/surrealdbcluster-crd.yaml
+    cp deploy/crds/generated/backupdestinations_surrealdb_io.yaml deploy/crds/backup-destination-crd.yaml
+    cp deploy/crds/generated/backups_surrealdb_io.yaml deploy/crds/backup-crd.yaml
+    cp deploy/crds/generated/backupschedules_surrealdb_io.yaml deploy/crds/backup-schedule-crd.yaml
     rm -rf deploy/crds/generated/
 
 # Publish operator container image for a single arch (amd64)
