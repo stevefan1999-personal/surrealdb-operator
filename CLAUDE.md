@@ -32,11 +32,15 @@ docs/research/             → Research findings
 
 ## Build & Test
 ```bash
-dotnet restore SurrealDb.Operator.slnx
-dotnet build SurrealDb.Operator.slnx
-dotnet test SurrealDb.Operator.slnx
-dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj
+just restore      # dotnet restore
+just build        # dotnet build
+just test-unit    # CRD validation tests
+just test         # all tests (unit + integration, requires k0s)
+just gen-crds     # regenerate deploy/crds/surrealdbcluster-crd.yaml via KubeOps CLI
+just publish <tag> # build + push single-arch container image
 ```
+
+CRD generation workflow: `just gen-crds` runs `dotnet tool restore`, invokes `dotnet kubeops generate crds`, copies the result to `deploy/crds/surrealdbcluster-crd.yaml`, and removes the temp `generated/` directory. Re-run whenever `SurrealDbCluster.cs` schema fields change.
 
 ## Key Dependencies
 - KubeOps.Operator — reconciliation engine
