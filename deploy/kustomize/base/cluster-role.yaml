@@ -34,9 +34,9 @@ rules:
     resources: ["ingresses"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
-  # TiDB Operator — TiKV backend
-  - apiGroups: ["pingcap.com"]
-    resources: ["tidbclusters"]
+  # TiDB Operator v2 — TiKV backend (core.pingcap.com/v1alpha1)
+  - apiGroups: ["core.pingcap.com"]
+    resources: ["clusters", "pdgroups", "tikvgroups"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
   # VolSync — backup integration
