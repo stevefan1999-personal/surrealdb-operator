@@ -146,6 +146,13 @@ The k0s API server IP must be listed explicitly in `NO_PROXY` for the operator t
 cluster API when a proxy is configured. `K0sOperatorFixture.EnsureProxyBypass()` handles this
 automatically for integration tests by parsing the `kubectl config` cluster URL.
 
+### SurrealDB v3 requires explicit namespace and database definition
+SurrealDB v3 no longer auto-creates namespaces or databases on first use. Any client (operator
+reconciler or SDK consumer) must issue `DEFINE NAMESPACE IF NOT EXISTS` and
+`DEFINE DATABASE IF NOT EXISTS` before executing queries. The `.NET SDK` `Use(ns, db)` call only
+selects the namespace/database context — it does not create them. The integration tests handle this
+via an explicit setup step in the fixture before any data queries are made.
+
 ## Design Decisions
 
 See [DESIGN.md](DESIGN.md) for detailed design decisions and trade-offs.
