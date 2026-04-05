@@ -48,7 +48,6 @@ public class SurrealDbClusterTests
   {
     var spec = new SurrealDbCluster.SurrealDbClusterSpec();
 
-    await Assert.That(spec.Backup).IsNull();
     await Assert.That((object?)spec.NodeSelector).IsNull();
     await Assert.That(spec.Tolerations).IsNull();
     await Assert.That(spec.Affinity).IsNull();
@@ -146,32 +145,6 @@ public class SurrealDbClusterTests
     await Assert.That(spec.Port).IsEqualTo(8000);
   }
 
-  // ── BackupSpec defaults ──────────────────────────────────────────────
-
-  [Test]
-  public async Task BackupSpec_HasCorrectDefaults()
-  {
-    var spec = new SurrealDbCluster.BackupSpec();
-
-    await Assert.That(spec.Enabled).IsFalse();
-    await Assert.That(spec.Schedule).IsEqualTo("0 */6 * * *");
-    await Assert.That(spec.RepositorySecretRef).IsNull();
-    await Assert.That(spec.Retain).IsNotNull();
-    await Assert.That(spec.PruneIntervalDays).IsEqualTo(14);
-  }
-
-  [Test]
-  public async Task RetentionSpec_HasCorrectDefaults()
-  {
-    var spec = new SurrealDbCluster.RetentionSpec();
-
-    await Assert.That(spec.Hourly).IsEqualTo(6);
-    await Assert.That(spec.Daily).IsEqualTo(5);
-    await Assert.That(spec.Weekly).IsEqualTo(4);
-    await Assert.That(spec.Monthly).IsEqualTo(2);
-    await Assert.That(spec.Yearly).IsEqualTo(1);
-  }
-
   // ── ServiceAccountSpec / UpdateStrategySpec defaults ─────────────────
 
   [Test]
@@ -199,7 +172,6 @@ public class SurrealDbClusterTests
 
     await Assert.That(status.Phase).IsEqualTo(ClusterPhase.Pending);
     await Assert.That(status.Tikv).IsNull();
-    await Assert.That(status.Backup).IsNull();
     await Assert.That(status.Conditions).IsNull();
   }
 
