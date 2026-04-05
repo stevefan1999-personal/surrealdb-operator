@@ -2,6 +2,10 @@
 # Simplest setup — no persistence, no TiKV, no TLS.
 # Data is lost when the pod restarts.
 #
+# NOTE: auth is optional. If rootPasswordSecretRef is omitted the operator
+# auto-generates a "{cluster}-auth" Secret with a random root password.
+# See 13-auto-generated-auth.yaml for an example without explicit auth.
+#
 # kubectl apply -f samples/deploy/examples/01-memory-minimal.yaml
 ---
 apiVersion: v1
