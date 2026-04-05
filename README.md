@@ -34,7 +34,7 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 
 - **Declarative SurrealDB clusters** — one CR manages Deployment, Service, and ServiceAccount
 - **Multiple storage backends** — `memory` (dev/test), `tikv` (production), `rocksdb` (single-node)
-- **TiKV coordination** — creates and manages `TidbCluster` CRs via TiDB Operator
+- **TiKV coordination** — creates and manages `Cluster`, `PDGroup`, and `TiKVGroup` CRs via TiDB Operator v2
 - **Horizontal scaling** — update `spec.surrealdb.replicas` to scale SurrealDB nodes
 - **Automated backups** — VolSync `ReplicationSource` with configurable Restic retention
 - **Ingress support** — optional Ingress creation with TLS
@@ -47,7 +47,7 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 | Component | Version | Required? |
 |-----------|---------|-----------|
 | Kubernetes | 1.28+ | Yes |
-| [TiDB Operator](https://docs.pingcap.com/tidb-in-kubernetes/stable/tidb-operator-overview) | 1.5+ | For `tikv` backend |
+| [TiDB Operator](https://docs.pingcap.com/tidb-in-kubernetes/v2.0/) | 2.0+ | For `tikv` backend |
 | [VolSync](https://volsync.readthedocs.io/) | 0.9+ | For backups |
 | [cert-manager](https://cert-manager.io/) | 1.13+ | For managed TLS certificates (`spec.tls.issuerRef`) |
 | [just](https://just.systems/) | 1.0+ | For development task runner |
@@ -356,7 +356,7 @@ is missing rather than leaving a resource stuck in a failed reconcile loop.
 
 | What you try to create | Missing dependency | Error you'll see |
 |------------------------|--------------------|------------------|
-| `SurrealDbCluster` with `storage.backend: tikv` | TiDB Operator not installed | `TiDB Operator is not installed. Install tidb-operator before using storage.backend=tikv.` |
+| `SurrealDbCluster` with `storage.backend: tikv` | TiDB Operator v2 not installed | `TiDB Operator v2 is not installed. Install tidb-operator v2 before using storage.backend=tikv.` |
 | `SurrealDbCluster` with `tls.issuerRef` set | cert-manager not installed | `cert-manager is not installed. Install cert-manager before using spec.tls.issuerRef.` |
 | `Backup` or `BackupSchedule` | VolSync not installed | `VolSync is not installed. Deploy VolSync to enable backups.` |
 | `Backup` | `BackupDestination` not ready | `BackupDestination 'my-dest' is not ready.` |
