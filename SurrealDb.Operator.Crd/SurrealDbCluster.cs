@@ -89,7 +89,7 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
   public class ImageSpec
   {
     public string Repository { get; set; } = "surrealdb/surrealdb";
-    public string Tag { get; set; } = "latest";
+    public string Tag { get; set; } = "v3.0.1";
     public string PullPolicy { get; set; } = "IfNotPresent";
 
     public string FullImage => $"{Repository}:{Tag}";
