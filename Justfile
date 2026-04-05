@@ -1,0 +1,88 @@
+# SurrealDB Operator - https://github.com/stevefan1999-personal/surrealdb-operator
+
+default:
+    @just --list
+
+# Restore NuGet packages
+restore:
+    dotnet restore SurrealDb.Operator.slnx
+
+# Build the operator
+build:
+    dotnet build SurrealDb.Operator.slnx
+
+# Run CRD validation tests only
+test-unit:
+    dotnet run --project SurrealDb.Operator.Crd.Tests/SurrealDb.Operator.Crd.Tests.csproj
+
+# Run operator integration tests against the local k0s cluster
+test-operator:
+    KUBECONFIG=/var/lib/k0s/pki/admin.conf \
+        dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj
+
+# Run all tests (unit + integration)
+test: test-unit test-operator
+
+# Run the operator locally against the k0s cluster
+run:
+    KUBECONFIG=/var/lib/k0s/pki/admin.conf \
+        dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
+
+# Generate CRD YAML via KubeOps CLI; keeps only our CRD, discards external stubs
+gen-crds:
+    dotnet tool restore
+    dotnet kubeops generate crds \
+        --project SurrealDb.Operator/SurrealDb.Operator.csproj \
+        --out deploy/crds/generated/
+    cp deploy/crds/generated/surrealdbclusters.surrealdb.io.yaml deploy/crds/surrealdbcluster-crd.yaml
+    rm -rf deploy/crds/generated/
+
+# Publish operator container image for a single arch (amd64)
+publish tag:
+    dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
+        -c Release -r linux-musl-x64 \
+        /t:PublishContainer \
+        /p:ContainerImageTag={{tag}}
+
+# Publish multi-arch operator image (amd64 + arm64 manifest)
+publish-multiarch tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    REPO="ghcr.io/stevefan1999-personal/surrealdb-operator"
+    echo "Publishing amd64..."
+    dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
+        -c Release -r linux-musl-x64 \
+        /t:PublishContainer \
+        /p:ContainerImageTag={{tag}}-amd64
+    echo "Publishing arm64..."
+    dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
+        -c Release -r linux-musl-arm64 \
+        /t:PublishContainer \
+        /p:ContainerImageTag={{tag}}-arm64
+    echo "Creating multi-arch manifest..."
+    docker manifest create "$REPO:{{tag}}" \
+        "$REPO:{{tag}}-amd64" \
+        "$REPO:{{tag}}-arm64"
+    docker manifest push "$REPO:{{tag}}"
+    echo "Published multi-arch image: $REPO:{{tag}}"
+
+# Apply CRD manifests to the cluster
+deploy-crds:
+    kubectl apply -f deploy/crds/
+
+# Deploy operator via kustomize base
+deploy:
+    kubectl apply -k deploy/kustomize/base/
+
+# Deploy operator via local overlay (for local development)
+deploy-local:
+    kubectl apply -k deploy/kustomize/overlays/local/
+
+# Clean build artifacts
+clean:
+    dotnet clean SurrealDb.Operator.slnx
+
+# Run the demo console app
+demo endpoint="http://localhost:8000" username="root" password="root":
+    dotnet run --project samples/SurrealDb.Demo.Console/SurrealDb.Demo.Console.csproj \
+        -- {{endpoint}} {{username}} {{password}}
