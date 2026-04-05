@@ -8,12 +8,20 @@ metadata:
 rules:
   # SurrealDB CRDs
   - apiGroups: ["surrealdb.io"]
-    resources: ["surrealdbclusters", "surrealdbclusters/status"]
+    resources:
+      - surrealdbclusters
+      - surrealdbclusters/status
+      - backups
+      - backups/status
+      - backupdestinations
+      - backupdestinations/status
+      - backupschedules
+      - backupschedules/status
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
-  # Core: namespaces, service accounts, services, configmaps, secrets, events
+  # Core: namespaces, service accounts, services, configmaps, secrets, events, PVCs
   - apiGroups: [""]
-    resources: ["namespaces", "serviceaccounts", "services", "configmaps", "secrets", "events"]
+    resources: ["namespaces", "serviceaccounts", "services", "configmaps", "secrets", "events", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
   # Workloads
@@ -35,6 +43,16 @@ rules:
   - apiGroups: ["volsync.backube"]
     resources: ["replicationsources"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # cert-manager — TLS integration
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # CRD discovery (for webhook validation — check if operators are installed)
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
 
   # Leader election
   - apiGroups: ["coordination.k8s.io"]
