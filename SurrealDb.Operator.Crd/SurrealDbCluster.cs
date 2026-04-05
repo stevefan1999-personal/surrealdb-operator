@@ -25,9 +25,6 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     /// <summary>TLS certificate configuration (cert-manager integration).</summary>
     public TlsSpec? Tls { get; set; }
 
-    /// <summary>VolSync backup configuration.</summary>
-    public BackupSpec? Backup { get; set; }
-
     /// <summary>Node selector for pod scheduling.</summary>
     public Dictionary<string, string>? NodeSelector { get; set; }
 
@@ -185,31 +182,6 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     public string PathType { get; set; } = "Prefix";
   }
 
-  public class BackupSpec
-  {
-    public bool Enabled { get; set; }
-
-    /// <summary>Cron schedule for backups (e.g. "0 */6 * * *").</summary>
-    public string Schedule { get; set; } = "0 */6 * * *";
-
-    /// <summary>Reference to a secret containing Restic repository configuration.</summary>
-    public SecretKeyRef? RepositorySecretRef { get; set; }
-
-    public RetentionSpec Retain { get; set; } = new();
-
-    /// <summary>How often (in days) to prune old snapshots from the repository.</summary>
-    public int PruneIntervalDays { get; set; } = 14;
-  }
-
-  public class RetentionSpec
-  {
-    public int Hourly { get; set; } = 6;
-    public int Daily { get; set; } = 5;
-    public int Weekly { get; set; } = 4;
-    public int Monthly { get; set; } = 2;
-    public int Yearly { get; set; } = 1;
-  }
-
   public class ServiceAccountSpec
   {
     public bool Create { get; set; } = true;
@@ -260,9 +232,6 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     /// <summary>TiKV component readiness (populated when backend is tikv).</summary>
     public TikvStatus? Tikv { get; set; }
 
-    /// <summary>Most recent backup status.</summary>
-    public BackupStatus? Backup { get; set; }
-
     /// <summary>TLS certificate status (populated when spec.tls.enabled is true).</summary>
     public TlsCertificateStatus? Tls { get; set; }
 
@@ -296,9 +265,4 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     public int TikvReplicas { get; set; }
   }
 
-  public class BackupStatus
-  {
-    public string? LastBackupTime { get; set; }
-    public string? LastBackupStatus { get; set; }
-  }
 }
