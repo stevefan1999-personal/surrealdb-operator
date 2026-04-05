@@ -1,0 +1,19 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: surrealdb-demo-console
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: demo-console
+          image: ghcr.io/stevefan1999-personal/surrealdb-demo-console:latest
+          args:
+            - "http://demo-surrealdb:8000"
+            - "root"
+            - "changeme"
+          env:
+            - name: DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT
+              value: "false"

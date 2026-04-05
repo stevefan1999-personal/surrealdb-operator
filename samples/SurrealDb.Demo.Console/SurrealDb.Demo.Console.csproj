@@ -2,6 +2,11 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <IsPublishable>true</IsPublishable>
+    <EnableSdkContainerSupport>true</EnableSdkContainerSupport>
+    <ContainerFamily>alpine</ContainerFamily>
+    <ContainerRegistry>ghcr.io</ContainerRegistry>
+    <ContainerRepository>stevefan1999-personal/surrealdb-demo-console</ContainerRepository>
   </PropertyGroup>
 
   <ItemGroup>

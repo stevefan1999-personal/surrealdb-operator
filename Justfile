@@ -82,7 +82,28 @@ deploy-local:
 clean:
     dotnet clean SurrealDb.Operator.slnx
 
-# Run the demo console app
+# Run the demo console app locally
 demo endpoint="http://localhost:8000" username="root" password="root":
     dotnet run --project samples/SurrealDb.Demo.Console/SurrealDb.Demo.Console.csproj \
         -- {{endpoint}} {{username}} {{password}}
+
+# Publish demo console container image
+publish-demo-console tag:
+    dotnet publish samples/SurrealDb.Demo.Console/SurrealDb.Demo.Console.csproj \
+        -c Release /t:PublishContainer /p:ContainerImageTag={{tag}}
+
+# Publish demo web API container image
+publish-demo-webapi tag:
+    dotnet publish samples/SurrealDb.Demo.WebApi/SurrealDb.Demo.WebApi.csproj \
+        -c Release /t:PublishContainer /p:ContainerImageTag={{tag}}
+
+# Publish all container images (operator + samples)
+publish-all tag: (publish tag) (publish-demo-console tag) (publish-demo-webapi tag)
+
+# Deploy sample SurrealDbCluster + demo apps to the cluster
+deploy-samples:
+    kubectl apply -k samples/deploy/
+
+# Remove sample resources from the cluster
+undeploy-samples:
+    kubectl delete -k samples/deploy/ --ignore-not-found

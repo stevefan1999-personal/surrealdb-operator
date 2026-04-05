@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - surrealdb-secret.yaml
+  - surrealdb-cluster.yaml
+  - demo-webapi.yaml
+  # Uncomment to run the console demo as a one-shot Job:
+  # - demo-console-job.yaml

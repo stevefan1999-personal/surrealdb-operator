@@ -1,5 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
+  <PropertyGroup>
+    <IsPublishable>true</IsPublishable>
+    <EnableSdkContainerSupport>true</EnableSdkContainerSupport>
+    <ContainerFamily>alpine</ContainerFamily>
+    <ContainerRegistry>ghcr.io</ContainerRegistry>
+    <ContainerRepository>stevefan1999-personal/surrealdb-demo-webapi</ContainerRepository>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../../surrealdb.net/SurrealDb.Net/SurrealDb.Net.csproj" />
     <PackageReference Include="Swashbuckle.AspNetCore" />

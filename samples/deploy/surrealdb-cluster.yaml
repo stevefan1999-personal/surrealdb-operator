@@ -1,0 +1,22 @@
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: demo
+spec:
+  surrealdb:
+    replicas: 1
+    port: 8000
+    logLevel: info
+    image:
+      repository: surrealdb/surrealdb
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-root
+        key: password
+  storage:
+    backend: memory
+  service:
+    type: ClusterIP
+    port: 8000
