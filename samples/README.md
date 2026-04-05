@@ -16,13 +16,23 @@ These samples demonstrate connecting to a SurrealDB instance managed by the oper
    kubectl apply -k deploy/overlays/local
    ```
 
-2. **Port-forward the SurrealDB service** to localhost:
+2. **Connect to SurrealDB** — choose the right networking option for your setup:
+
+   **Local development (port-forward):** The operator creates a `ClusterIP` Service by default.
+   Forward it to localhost for the samples:
 
    ```bash
    kubectl port-forward svc/my-cluster-surrealdb 8000
    ```
 
    Keep this running in a separate terminal while using the samples.
+
+   **In-cluster access:** Use the service DNS name directly:
+   `http://my-cluster-surrealdb.<namespace>.svc.cluster.local:8000`
+
+   **External access via Ingress:** Set `spec.ingress.enabled=true` in your `SurrealDbCluster` CR
+   and configure `spec.ingress.host`. The operator will create an Ingress resource automatically.
+   Point your samples at the Ingress host instead of localhost:8000.
 
 ---
 
