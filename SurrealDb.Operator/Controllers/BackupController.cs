@@ -145,7 +145,7 @@ public class BackupController(
   private async Task EnsureTikvReplicationSourcesAsync(
     Backup entity, SurrealDbCluster cluster, BackupDestination destination, string? ns, CancellationToken ct)
   {
-    var tidbClusterName = TikvReconciler.GetTidbClusterName(cluster.Metadata.Name);
+    var tidbClusterName = TikvReconciler.GetTiKVGroupName(cluster.Metadata.Name);
     var replicas = cluster.Spec.Storage.Tikv?.TikvReplicas ?? 3;
     for (var i = 0; i < replicas; i++)
     {
