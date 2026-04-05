@@ -480,6 +480,12 @@ public class SurrealDbClusterController(
 
     entity.Status.Conditions = ComputeConditions(readyReplicas, desiredReplicas, DateTime.UtcNow);
 
+    // Re-fetch the current resourceVersion before writing status to avoid 409 Conflict
+    // when a concurrent reconcile event already wrote to the resource between our Get and here.
+    var fresh = await client.GetAsync<SurrealDbCluster>(entity.Metadata.Name, ns, ct);
+    if (fresh != null)
+      entity.Metadata.ResourceVersion = fresh.Metadata.ResourceVersion;
+
     await client.UpdateStatusAsync(entity, ct);
   }
 
