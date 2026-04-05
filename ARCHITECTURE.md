@@ -13,8 +13,9 @@ The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://git
 │  ┌──────────────────────────────────┐                        │
 │  │       SurrealDB Operator         │                        │
 │  │  ┌─────────────────────────────┐ │  ┌──────────────────┐ │
-│  │  │ SurrealDbClusterController  │─┼──► TiDB Operator    │ │
-│  │  │  • TikvReconciler (static)  │ │  │ TidbCluster CRs  │ │
+│  │  │ SurrealDbClusterController  │─┼──► TiDB Operator v2 │ │
+│  │  │  • TikvReconciler (static)  │ │  │ Cluster/PDGroup/  │ │
+│  │  │                             │ │  │ TiKVGroup CRs    │ │
 │  │  │  • TlsReconciler (static)   │ │  └──────────────────┘ │
 │  │  └─────────────────────────────┘ │                        │
 │  │  ┌─────────────────────────────┐ │  ┌──────────────────┐ │
@@ -60,7 +61,7 @@ the `kubectl apply` to fail with a human-readable message.
 
 | Webhook | Resources | What triggers a deny |
 |---------|-----------|----------------------|
-| `SurrealDbClusterValidationWebhook` | Create, Update | `storage.backend: tikv` without TiDB Operator installed; `tls.issuerRef` set without cert-manager installed |
+| `SurrealDbClusterValidationWebhook` | Create, Update | `storage.backend: tikv` without TiDB Operator v2 installed; `tls.issuerRef` set without cert-manager installed |
 | `BackupValidationWebhook` | Create | VolSync not installed; named `BackupDestination` missing or `status.ready=false`; cluster missing; `storage.backend: memory` |
 | `BackupScheduleValidationWebhook` | Create | Same checks as Backup (except memory-backend restriction) |
 | `BackupDestinationValidationWebhook` | Create, Update | Restic: `repositorySecretRef` Secret not found in namespace; optional `passwordSecretRef` Secret not found; Rclone: `rcloneConfigSecretRef` Secret not found; `destinationPath` empty |
@@ -68,9 +69,9 @@ the `kubectl apply` to fail with a human-readable message.
 ### User-facing error examples
 
 ```
-# Trying to create a TiKV cluster without TiDB Operator:
+# Trying to create a TiKV cluster without TiDB Operator v2:
 Error from server: admission webhook "surrealdbcluster.surrealdb.io" denied the request:
-  TiDB Operator is not installed. Install tidb-operator before using storage.backend=tikv.
+  TiDB Operator v2 is not installed. Install tidb-operator v2 before using storage.backend=tikv.
 
 # Trying to create a Backup when VolSync is absent:
 Error from server: admission webhook "backup.surrealdb.io" denied the request:
@@ -96,7 +97,7 @@ Inspired by TiDB Operator's three-tier design:
 ```
 SurrealDbCluster (root CR)
 ├── spec.surrealdb.*     → SurrealDB Deployment + Service
-├── spec.tikv.*          → TidbCluster CR (managed by TiDB Operator)
+├── spec.tikv.*          → Cluster + PDGroup + TiKVGroup CRs (managed by TiDB Operator v2)
 └── status               → Aggregate health of all components
 
 BackupDestination (namespaced)
@@ -129,7 +130,7 @@ SurrealDbCluster CR created/updated
 │                       │    password (idempotent — skipped if exists)
 │ 2. ServiceAccount     │──► Create SA (idempotent, no update)
 │ 3. [if tikv backend]  │
-│    TikvReconciler     │──► Create/update TidbCluster CR
+│    TikvReconciler     │──► Create/update Cluster + PDGroup + TiKVGroup CRs
 │    ← not ready?       │    Return early, requeue 30s
 │ 4. [if rocksdb]       │
 │    PVC                │──► Auto-create "{cluster}-data" PVC
@@ -175,7 +176,7 @@ SurrealDb.Operator.slnx          # Solution (new slnx format)
 Directory.Build.props             # Shared build properties
 Directory.Packages.props          # Central package management
 SurrealDb.Operator.Crd/          # CRD entity definitions (class library)
-  External/                      #   Stub types for TidbCluster, ReplicationSource CRDs
+  External/                      #   Stub types for TikvCluster/TikvPDGroup/TikvTiKVGroup (TiDB Operator v2), ReplicationSource CRDs
 SurrealDb.Operator/              # Operator binary (controllers, reconcilers)
   Controllers/                   #   SurrealDbClusterController
   Extensions/                    #   KubernetesExtensions, TikvReconciler, BackupReconciler
@@ -200,7 +201,7 @@ docs/                            # Research, architecture, design docs
 | Component | Role | Required? |
 |-----------|------|-----------|
 | SurrealDB v3.0.5 | Database engine managed by this operator | Yes |
-| TiDB Operator | Manages TiKV/PD lifecycle | Yes (for tikv backend) |
+| TiDB Operator v2 | Manages TiKV/PD lifecycle via Cluster/PDGroup/TiKVGroup CRs (core.pingcap.com/v1alpha1) | Yes (for tikv backend) |
 | VolSync | PVC backup via Restic | Optional (for backup feature) |
 | cert-manager v1 | Automated TLS certificate provisioning for SurrealDB pods and Ingress | Optional (for `spec.tls.enabled`) |
 
