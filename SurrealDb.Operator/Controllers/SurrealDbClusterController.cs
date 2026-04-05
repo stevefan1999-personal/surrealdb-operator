@@ -1,3 +1,4 @@
+using System.Text;
 using k8s.Models;
 using KubeOps.Abstractions.Rbac;
 using KubeOps.Abstractions.Reconciliation;
@@ -21,6 +22,8 @@ public class SurrealDbClusterController(
     var ns = entity.Metadata.NamespaceProperty;
     var name = entity.Metadata.Name;
     logger.LogInformation("Reconciling SurrealDbCluster {Namespace}/{Name}", ns, name);
+
+    await ReconcileAuthSecret(entity, ct);
 
     if (entity.Spec.ServiceAccount.Create)
       await ReconcileServiceAccount(entity, ct);
@@ -60,6 +63,48 @@ public class SurrealDbClusterController(
       entity.Metadata.NamespaceProperty,
       entity.Metadata.Name);
     return Task.FromResult(ReconciliationResult<SurrealDbCluster>.Success(entity));
+  }
+
+  private async Task ReconcileAuthSecret(SurrealDbCluster entity, CancellationToken ct)
+  {
+    // When auth is not configured (or rootPasswordSecretRef is absent), auto-generate
+    // a root credential Secret following the CNPG pattern: idempotent on subsequent reconciles.
+    if (entity.Spec.Surrealdb.Auth?.RootPasswordSecretRef != null)
+      return;
+
+    var ns = entity.Metadata.NamespaceProperty;
+    var secretName = KubernetesExtensions.GetAuthSecretName(entity.Metadata.Name);
+
+    var existing = await client.GetAsync<V1Secret>(secretName, ns, ct);
+    if (existing == null)
+    {
+      var password = KubernetesExtensions.GenerateRandomPassword(32);
+      var secret = new V1Secret
+      {
+        Metadata = new V1ObjectMeta
+        {
+          Name = secretName,
+          NamespaceProperty = ns,
+          Labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name, "auth"),
+          OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+        },
+        Data = new Dictionary<string, byte[]>
+        {
+          ["username"] = Encoding.UTF8.GetBytes("root"),
+          ["password"] = Encoding.UTF8.GetBytes(password),
+        },
+      };
+      await client.CreateAsync(secret, ct);
+      logger.LogInformation("Created auto-generated auth Secret {Name}", secretName);
+    }
+
+    // Point auth at the generated secret so downstream reconcilers (env vars, args) pick it up.
+    entity.Spec.Surrealdb.Auth ??= new SurrealDbCluster.AuthSpec();
+    entity.Spec.Surrealdb.Auth.RootPasswordSecretRef = new SurrealDbCluster.SecretKeyRef
+    {
+      Name = secretName,
+      Key = "password",
+    };
   }
 
   private async Task ReconcileServiceAccount(SurrealDbCluster entity, CancellationToken ct)
@@ -380,6 +425,12 @@ public class SurrealDbClusterController(
       Replicas = deployment?.Status?.Replicas ?? 0,
       ReadyReplicas = readyReplicas,
     };
+
+    // Record the auto-generated secret name so users can discover it via kubectl.
+    var authSecretName = KubernetesExtensions.GetAuthSecretName(entity.Metadata.Name);
+    var authSecret = await client.GetAsync<V1Secret>(authSecretName, ns, ct);
+    if (authSecret != null)
+      entity.Status.Auth = new SurrealDbCluster.AuthStatus { GeneratedSecretName = authSecretName };
 
     entity.Status.Phase = readyReplicas >= desiredReplicas ? ClusterPhase.Running : ClusterPhase.Provisioning;
 
