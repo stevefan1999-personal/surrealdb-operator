@@ -7,4 +7,6 @@
   <Project Path="SurrealDb.Operator/SurrealDb.Operator.csproj" />
   <Project Path="SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj" />
   <Project Path="SurrealDb.Operator.Crd.Tests/SurrealDb.Operator.Crd.Tests.csproj" />
+  <Project Path="samples/SurrealDb.Demo.Console/SurrealDb.Demo.Console.csproj" />
+  <Project Path="samples/SurrealDb.Demo.WebApi/SurrealDb.Demo.WebApi.csproj" />
 </Solution>
