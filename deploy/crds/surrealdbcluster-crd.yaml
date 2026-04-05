@@ -191,6 +191,9 @@ spec:
                     properties:
                       enabled:
                         type: boolean
+                      existingClaimName:
+                        nullable: true
+                        type: string
                       storageClassName:
                         nullable: true
                         type: string
