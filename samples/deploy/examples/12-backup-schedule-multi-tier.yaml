@@ -1,0 +1,102 @@
+# Multi-tier BackupSchedule: daily backups to S3, monthly backups to Glacier.
+# Two BackupDestinations point at different storage tiers; two BackupSchedules
+# attach to the same cluster so each fires independently on its own cadence.
+#
+# Pre-requisites:
+#   - A SurrealDbCluster named "prod-db" (e.g. from 02-rocksdb-persistent.yaml)
+#   - VolSync installed in volsync-system namespace
+#
+# kubectl apply -f samples/deploy/examples/12-backup-schedule-multi-tier.yaml
+# kubectl get backupschedule                   # view schedule status
+# kubectl get backup -l surrealdb.io/schedule=daily-s3   # list daily backups
+---
+# ── Daily destination: S3 Standard ──────────────────────────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: restic-s3-standard
+  namespace: default
+type: Opaque
+stringData:
+  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-bucket/daily
+  RESTIC_PASSWORD: daily-encryption-password
+  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupDestination
+metadata:
+  name: s3-standard
+  namespace: default
+spec:
+  method: restic
+  restic:
+    repositorySecretRef:
+      name: restic-s3-standard
+    pruneIntervalDays: 7
+---
+# ── Monthly destination: S3 Glacier ─────────────────────────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: restic-s3-glacier
+  namespace: default
+type: Opaque
+stringData:
+  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-archive-bucket/monthly
+  RESTIC_PASSWORD: glacier-encryption-password
+  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupDestination
+metadata:
+  name: s3-glacier
+  namespace: default
+spec:
+  method: restic
+  restic:
+    repositorySecretRef:
+      name: restic-s3-glacier
+    pruneIntervalDays: 30
+---
+# ── Daily schedule → S3 Standard ────────────────────────────────────────────
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupSchedule
+metadata:
+  name: daily-s3
+  namespace: default
+spec:
+  clusterRef:
+    name: prod-db
+  destinationRef:
+    name: s3-standard
+  schedule: "0 2 * * *"   # 02:00 UTC every day
+  retain:
+    last: 3               # always keep the 3 most recent
+    daily: 7              # one per day for 7 days
+    weekly: 4             # one per week for 4 weeks
+  hardRetentionLimit: 30
+  backupTemplate:
+    spec:
+      retentionPolicy: soft
+---
+# ── Monthly schedule → S3 Glacier ───────────────────────────────────────────
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupSchedule
+metadata:
+  name: monthly-glacier
+  namespace: default
+spec:
+  clusterRef:
+    name: prod-db
+  destinationRef:
+    name: s3-glacier
+  schedule: "0 3 1 * *"   # 03:00 UTC on the 1st of every month
+  retain:
+    monthly: 12           # one per month for 12 months
+    yearly: 3             # one per year for 3 years
+  hardRetentionLimit: 15
+  backupTemplate:
+    spec:
+      retentionPolicy: hard
