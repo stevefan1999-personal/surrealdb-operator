@@ -136,7 +136,7 @@ public static class BackupReconciler
         Trigger = new ReplicationSource.TriggerSpec { Schedule = backup.Schedule },
         Restic = new ReplicationSource.ResticSpec
         {
-          RepoSecretRef = backup.RepositorySecretRef?.Name,
+          Repository = backup.RepositorySecretRef?.Name,
           PruneIntervalDays = backup.PruneIntervalDays,
           Retain = new ReplicationSource.ResticRetainSpec
           {

@@ -34,7 +34,7 @@ public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSourc
   public class ResticSpec
   {
     /// <summary>Name of the Secret containing Restic repository config (RESTIC_REPOSITORY, etc.).</summary>
-    public string? RepoSecretRef { get; set; }
+    public string? Repository { get; set; }
 
     /// <summary>StorageClassName used for the Restic cache volume.</summary>
     public string? CacheStorageClassName { get; set; }
