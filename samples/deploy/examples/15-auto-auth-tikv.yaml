@@ -3,7 +3,9 @@
 # with a random 32-char root password automatically.
 #
 # Prerequisites:
-#   - TiDB Operator installed (helm install tidb-operator pingcap/tidb-operator)
+#   - TiDB Operator v2 installed:
+#       kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0.0/tidb-operator.crds.yaml --server-side
+#       kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0.0/tidb-operator.yaml --server-side
 #
 # kubectl apply -f samples/deploy/examples/15-auto-auth-tikv.yaml
 #
