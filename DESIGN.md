@@ -141,6 +141,63 @@ All managed resources carry owner references back to the SurrealDbCluster CR:
 - Ensures cascading delete when cluster is removed
 - Prevents orphaned resources
 
+## Networking Design
+
+### Service
+
+The operator always creates a `Service` in the same namespace as the `SurrealDbCluster`.
+The Service carries an owner reference so it is garbage-collected when the cluster is deleted.
+
+| `spec.service.type` | When to use |
+|---------------------|-------------|
+| `ClusterIP` (default) | Internal-only access; expose via Ingress or port-forward |
+| `NodePort` | Dev/test environments without a load-balancer controller |
+| `LoadBalancer` | Cloud clusters with a cloud load-balancer provider |
+
+The Service is **idempotent on create only** — the controller does not update an existing Service
+to avoid clobbering cloud-assigned node ports or load-balancer IPs.
+
+### Ingress
+
+When `spec.ingress.enabled: true`, the operator creates a `networking.k8s.io/v1 Ingress`
+resource backed by the cluster's Service. Key fields:
+
+- `spec.ingress.className` — maps to `spec.ingressClassName` (e.g. `nginx`, `traefik`)
+- `spec.ingress.hosts[*].host` — virtual host name(s)
+- `spec.ingress.hosts[*].paths` — path prefix rules (default: `/ Prefix`)
+- `spec.ingress.tls` — standard `networking.k8s.io/v1` TLS entries
+
+The Ingress is **updated on every reconcile** to reflect spec changes (host rules, TLS).
+Owner reference ensures it is removed when the cluster is deleted.
+
+### Example: full networking configuration
+
+```yaml
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: surrealdb.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: surrealdb-tls
+      hosts:
+        - surrealdb.example.com
+```
+
+### Future: Gateway API
+
+Gateway API (`gateway.networking.k8s.io`) support is planned for a future release.
+It would replace Ingress with `HTTPRoute` resources bound to a shared `Gateway`,
+enabling more expressive traffic policies (header matching, weight-based routing) without
+requiring an Ingress controller.
+
 ## Scaling Design
 
 ### Manual Scaling
