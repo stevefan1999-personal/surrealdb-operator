@@ -21,36 +21,30 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Restore dependencies
-        run: dotnet restore SurrealDb.Operator.slnx
+      - uses: extractions/setup-just@v2
+
+      - name: Restore NuGet packages
+        run: just restore
 
       - name: Restore dotnet tools
         run: dotnet tool restore
 
       - name: Build
-        run: dotnet build SurrealDb.Operator.slnx --no-restore -c Release
+        run: just build
 
       - name: Test
-        run: dotnet test SurrealDb.Operator.slnx --no-build -c Release
+        # test-unit only: integration tests require a live cluster
+        run: just test-unit
 
       - name: Login to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-      - name: Publish multi-arch container image
-        # ContainerRuntimeIdentifiers in csproj covers linux-musl-x64 and linux-musl-arm64.
-        # dotnet publish with EnableSdkContainerSupport pushes both and creates a manifest list.
-        run: |
-          dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
-            -c Release \
-            /p:ContainerImageTag="$TAG"
+      - name: Publish container image
+        run: just publish "$TAG"
 
       - name: Generate CRD manifests
-        run: |
-          dotnet kubeops generate op surrealdb-operator \
-            SurrealDb.Operator/SurrealDb.Operator.csproj \
-            --out deploy/crds/generated/
-          cp deploy/crds/generated/surrealdbclusters_surrealdb_io.yaml deploy/crds/surrealdbcluster-crd.yaml
-          rm -rf deploy/crds/generated/
+        # gen-crds also runs dotnet tool restore internally; belt-and-suspenders here
+        run: just gen-crds
 
       - name: Package CRD and deploy manifests
         run: |
