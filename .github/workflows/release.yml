@@ -36,6 +36,15 @@ jobs:
         # test-unit only: integration tests require a live cluster
         run: just test-unit
 
+      - name: SonarQube Analysis
+        # Optional: only runs when SONAR_TOKEN and SONAR_HOST_URL secrets are configured.
+        # Uses env: block (not inline expressions) to prevent injection attacks.
+        if: ${{ secrets.SONAR_TOKEN != '' }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: just sonar
+
       - name: Login to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
