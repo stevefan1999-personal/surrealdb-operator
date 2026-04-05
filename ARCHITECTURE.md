@@ -131,14 +131,17 @@ SurrealDbCluster CR created/updated
 │ 3. [if tikv backend]  │
 │    TikvReconciler     │──► Create/update TidbCluster CR
 │    ← not ready?       │    Return early, requeue 30s
-│ 4. ConfigMap          │──► Create/update config data
-│ 5. Deployment         │──► Create/update (replicas, image, args)
-│ 6. Service            │──► Create (idempotent, no update)
-│ 7. [if ingress.enabled│
+│ 4. [if rocksdb]       │
+│    PVC                │──► Auto-create "{cluster}-data" PVC
+│                       │    (skip if existingClaimName set)
+│ 5. ConfigMap          │──► Create/update config data
+│ 6. Deployment         │──► Create/update (replicas, image, args)
+│ 7. Service            │──► Create (idempotent, no update)
+│ 8. [if ingress.enabled│
 │    Ingress            │──► Create/update ingress rules
-│ 8. UpdateStatus       │──► Write phase + conditions + auth secret
+│ 9. UpdateStatus       │──► Write phase + conditions + auth secret
 │                       │    name to CR
-│ 9. Requeue 5min       │
+│10. Requeue 5min       │
 └───────────────────────┘
 ```
 

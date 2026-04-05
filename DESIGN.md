@@ -434,9 +434,16 @@ when no default StorageClass is present. TiKV tests require TiDB Operator instal
 Default SurrealDB image: `surrealdb/surrealdb:v3.0.5` (updated from `latest` to pin a stable release).
 
 ### PVC lifecycle for RocksDB backend
-The operator creates a Deployment that **references** a PVC named `{cluster-name}-data` by volume
-mount but does **not** create the PVC itself. The user must provision the PVC before deploying with
-`storage.backend: rocksdb` and `persistence.enabled: true`, or rely on a storage provisioner.
+When `storage.backend: rocksdb` and `persistence.enabled: true`, the operator **auto-creates** a
+PVC named `{cluster-name}-data` with the size and storageClassName from `persistence`. The PVC
+carries an owner reference and is cascade-deleted with the cluster.
+
+Alternatively, users can bring their own PVC by setting `persistence.existingClaimName`. When set,
+the operator skips PVC creation and mounts the specified claim directly. This is useful for
+pre-provisioned volumes or advanced storage configurations.
+
+**Update strategy**: RocksDB uses a single-writer LOCK file, so the operator should use `Recreate`
+strategy (not `RollingUpdate`) to prevent two pods competing for the lock during upgrades.
 
 ### TiKV gate
 When `storage.backend: tikv`, the controller returns early with a 30-second requeue if the
