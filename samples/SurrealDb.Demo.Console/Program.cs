@@ -1,15 +1,27 @@
+using Microsoft.Extensions.DependencyInjection;
 using SurrealDb.Net;
 using SurrealDb.Net.Models;
-using SurrealDb.Net.Models.Auth;
 
 var endpoint = args.Length > 0 ? args[0] : "http://localhost:8000";
+var username = args.Length > 1 ? args[1] : "root";
+var password = args.Length > 2 ? args[2] : "root";
 
-Console.WriteLine($"Connecting to SurrealDB at {endpoint}...");
+Console.WriteLine($"Connecting to SurrealDB at {endpoint} as {username}...");
 
-await using var db = new SurrealDbClient(endpoint);
+var options = SurrealDbOptions
+  .Create()
+  .WithEndpoint(endpoint)
+  .WithNamespace("demo")
+  .WithDatabase("demo")
+  .WithUsername(username)
+  .WithPassword(password)
+  .Build();
 
-await db.SignIn(new RootAuth { Username = "root", Password = "root" });
-await db.Use("demo", "demo");
+await using var db = new SurrealDbClient(options);
+await db.Connect();
+
+// SurrealDB v3 requires explicit namespace/database creation
+await db.RawQuery("DEFINE NAMESPACE IF NOT EXISTS demo; DEFINE DATABASE IF NOT EXISTS demo;", null);
 
 Console.WriteLine("Connected. Running CRUD demo...\n");
 
@@ -23,8 +35,8 @@ Console.WriteLine($"Created: {bob.Id}   — {bob.Name}, age {bob.Age}");
 // Query all
 Console.WriteLine("\n=== SELECT ALL ===");
 var persons = await db.Select<Person>("person");
-foreach (var p in persons)
-    Console.WriteLine($"  {p.Id} — {p.Name}, age {p.Age}");
+foreach (var person in persons)
+  Console.WriteLine($"  {person.Id} — {person.Name}, age {person.Age}");
 
 // Update
 Console.WriteLine("\n=== UPDATE ===");
@@ -40,17 +52,16 @@ Console.WriteLine($"Deleted: {bob.Id}");
 // Confirm deletion
 Console.WriteLine("\n=== SELECT AFTER DELETE ===");
 var remaining = await db.Select<Person>("person");
-foreach (var p in remaining)
-    Console.WriteLine($"  {p.Id} — {p.Name}, age {p.Age}");
+foreach (var person in remaining)
+  Console.WriteLine($"  {person.Id} — {person.Name}, age {person.Age}");
 
 Console.WriteLine("\nDemo complete.");
 
 // Cleanup
 await db.Delete("person");
 
-// Record must implement IRecord — extend Record which provides Id { get; set; }
 class Person : Record
 {
-    public string Name { get; set; } = string.Empty;
-    public int    Age  { get; set; }
+  public string Name { get; set; } = string.Empty;
+  public int    Age  { get; set; }
 }

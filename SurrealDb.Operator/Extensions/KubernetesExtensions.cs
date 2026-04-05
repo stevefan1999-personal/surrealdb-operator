@@ -49,7 +49,12 @@ public static class KubernetesExtensions
       _ => "memory",
     };
 
-    return ["start", "--bind", $"0.0.0.0:{spec.Surrealdb.Port}", "--log", spec.Surrealdb.LogLevel, backendPath];
+    var args = new List<string> { "start", "--bind", $"0.0.0.0:{spec.Surrealdb.Port}", "--log", spec.Surrealdb.LogLevel, backendPath };
+
+    if (spec.Surrealdb.Auth is { RootUsername: not null })
+      args.AddRange(["--user", spec.Surrealdb.Auth.RootUsername]);
+
+    return args.ToArray();
   }
 
   public static string GetDeploymentName(string clusterName) => $"{clusterName}-surrealdb";
