@@ -314,7 +314,8 @@ spec:
               properties:
                 phase:
                   type: string
-                  description: "Aggregate cluster phase: Pending | Provisioning | Running | Scaling | Upgrading | Failed"
+                  enum: [pending, provisioning, running, scaling, upgrading, failed, deleting]
+                  description: "Aggregate cluster phase: pending | provisioning | running | scaling | upgrading | failed | deleting"
                 surrealdb:
                   type: object
                   properties:
