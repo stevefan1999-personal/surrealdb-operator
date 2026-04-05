@@ -1,0 +1,360 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: surrealdbclusters.surrealdb.io
+  labels:
+    app.kubernetes.io/name: surrealdb-operator
+    app.kubernetes.io/component: crd
+spec:
+  group: surrealdb.io
+  names:
+    kind: SurrealDbCluster
+    listKind: SurrealDbClusterList
+    plural: surrealdbclusters
+    singular: surrealdbcluster
+    shortNames:
+      - sdbc
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Replicas
+          type: integer
+          jsonPath: .spec.surrealdb.replicas
+        - name: Backend
+          type: string
+          jsonPath: .spec.storage.backend
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+
+                surrealdb:
+                  type: object
+                  properties:
+                    replicas:
+                      type: integer
+                      minimum: 1
+                      default: 1
+                    image:
+                      type: object
+                      properties:
+                        repository:
+                          type: string
+                          default: surrealdb/surrealdb
+                        tag:
+                          type: string
+                          default: latest
+                        pullPolicy:
+                          type: string
+                          enum: [Always, IfNotPresent, Never]
+                          default: IfNotPresent
+                    port:
+                      type: integer
+                      minimum: 1
+                      maximum: 65535
+                      default: 8000
+                    logLevel:
+                      type: string
+                      enum: [none, full, error, warn, info, debug, trace]
+                      default: info
+                    auth:
+                      type: object
+                      properties:
+                        rootUsername:
+                          type: string
+                          default: root
+                        rootPasswordSecretRef:
+                          type: object
+                          required: [name, key]
+                          properties:
+                            name:
+                              type: string
+                            key:
+                              type: string
+                    resources:
+                      type: object
+                      properties:
+                        requests:
+                          type: object
+                          properties:
+                            cpu:
+                              type: string
+                            memory:
+                              type: string
+                        limits:
+                          type: object
+                          properties:
+                            cpu:
+                              type: string
+                            memory:
+                              type: string
+
+                storage:
+                  type: object
+                  properties:
+                    backend:
+                      type: string
+                      enum: [memory, tikv, rocksdb]
+                      default: memory
+                    tikv:
+                      type: object
+                      description: TiKV backend settings (used when backend=tikv).
+                      properties:
+                        pdReplicas:
+                          type: integer
+                          minimum: 1
+                          default: 3
+                        tikvReplicas:
+                          type: integer
+                          minimum: 1
+                          default: 3
+                        pdStorage:
+                          type: object
+                          properties:
+                            storageClassName:
+                              type: string
+                            size:
+                              type: string
+                              default: 1Gi
+                        tikvStorage:
+                          type: object
+                          properties:
+                            storageClassName:
+                              type: string
+                            size:
+                              type: string
+                              default: 10Gi
+                    persistence:
+                      type: object
+                      description: Persistent volume settings for rocksdb backend.
+                      properties:
+                        enabled:
+                          type: boolean
+                          default: false
+                        storageClassName:
+                          type: string
+                        size:
+                          type: string
+                          default: 10Gi
+                        accessModes:
+                          type: array
+                          items:
+                            type: string
+                          default: [ReadWriteOnce]
+
+                service:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      enum: [ClusterIP, NodePort, LoadBalancer]
+                      default: ClusterIP
+                    port:
+                      type: integer
+                      minimum: 1
+                      maximum: 65535
+                      default: 8000
+
+                ingress:
+                  type: object
+                  properties:
+                    enabled:
+                      type: boolean
+                      default: false
+                    className:
+                      type: string
+                    annotations:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    hosts:
+                      type: array
+                      items:
+                        type: object
+                        required: [host]
+                        properties:
+                          host:
+                            type: string
+                          paths:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                path:
+                                  type: string
+                                pathType:
+                                  type: string
+                    tls:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          secretName:
+                            type: string
+                          hosts:
+                            type: array
+                            items:
+                              type: string
+
+                backup:
+                  type: object
+                  properties:
+                    enabled:
+                      type: boolean
+                      default: false
+                    schedule:
+                      type: string
+                      description: Cron expression for backup schedule.
+                      default: "0 */6 * * *"
+                    repositorySecretRef:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
+                    retain:
+                      type: object
+                      properties:
+                        hourly:
+                          type: integer
+                        daily:
+                          type: integer
+                        weekly:
+                          type: integer
+                        monthly:
+                          type: integer
+                        yearly:
+                          type: integer
+                    pruneIntervalDays:
+                      type: integer
+                      default: 14
+
+                nodeSelector:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                tolerations:
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                affinity:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                podAnnotations:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                podSecurityContext:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                securityContext:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+
+                extraEnv:
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                extraVolumes:
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                extraVolumeMounts:
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                initContainers:
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                extraContainers:
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+
+                serviceAccount:
+                  type: object
+                  properties:
+                    create:
+                      type: boolean
+                      default: true
+                    name:
+                      type: string
+                    annotations:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+
+                updateStrategy:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      enum: [RollingUpdate, Recreate]
+                      default: RollingUpdate
+
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  description: "Aggregate cluster phase: Pending | Provisioning | Running | Scaling | Upgrading | Failed"
+                surrealdb:
+                  type: object
+                  properties:
+                    replicas:
+                      type: integer
+                    readyReplicas:
+                      type: integer
+                tikv:
+                  type: object
+                  properties:
+                    pdReady:
+                      type: boolean
+                    tikvReady:
+                      type: boolean
+                    pdReplicas:
+                      type: integer
+                    tikvReplicas:
+                      type: integer
+                backup:
+                  type: object
+                  properties:
+                    lastBackupTime:
+                      type: string
+                      format: date-time
+                    lastBackupStatus:
+                      type: string
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status]
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
