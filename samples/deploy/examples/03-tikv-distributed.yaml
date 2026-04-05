@@ -1,6 +1,9 @@
 # SurrealDB with TiKV distributed storage backend.
-# Requires TiDB Operator installed (helm install tidb-operator pingcap/tidb-operator).
-# The operator creates a TidbCluster CR → TiDB Operator provisions PD + TiKV StatefulSets.
+# Requires TiDB Operator v2 installed:
+#   kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0.0/tidb-operator.crds.yaml --server-side
+#   kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0.0/tidb-operator.yaml --server-side
+# The operator creates three CRs: Cluster + PDGroup + TiKVGroup (core.pingcap.com/v1alpha1).
+# TiDB Operator v2 manages PD + TiKV pods directly (no StatefulSets).
 # SurrealDB connects to TiKV via tikv://{name}-tikv-pd:2379.
 #
 # kubectl apply -f samples/deploy/examples/03-tikv-distributed.yaml
