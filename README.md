@@ -49,6 +49,7 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 | [TiDB Operator](https://docs.pingcap.com/tidb-in-kubernetes/stable/tidb-operator-overview) | 1.5+ | For `tikv` backend |
 | [VolSync](https://volsync.readthedocs.io/) | 0.9+ | For backups |
 | [cert-manager](https://cert-manager.io/) | 1.13+ | For managed TLS certificates (`spec.tls.issuerRef`) |
+| [just](https://just.systems/) | 1.0+ | For development task runner |
 
 ## Installation
 
@@ -292,23 +293,54 @@ EOF
 ### Prerequisites
 
 - .NET 10 SDK
+- [just](https://just.systems/) task runner
 - Docker (for container publish)
 - kubectl + a local Kubernetes cluster (k0s, kind, or minikube)
+
+### Available recipes
+
+```
+$ just --list
+Available recipes:
+    build                 # Build the operator
+    clean                 # Clean build artifacts
+    demo endpoint username password # Run the demo console app
+    deploy                # Deploy operator via kustomize base
+    deploy-crds           # Apply CRD manifests to the cluster
+    deploy-local          # Deploy operator via local overlay (for local development)
+    gen-crds              # Generate CRD YAML via KubeOps CLI; keeps only our CRD, discards external stubs
+    publish tag           # Publish operator container image for a single arch (amd64)
+    publish-multiarch tag # Publish multi-arch operator image (amd64 + arm64 manifest)
+    restore               # Restore NuGet packages
+    run                   # Run the operator locally against the k0s cluster
+    test                  # Run all tests (unit + integration)
+    test-operator         # Run operator integration tests against the local k0s cluster
+    test-unit             # Run CRD validation tests only
+```
 
 ### Build and test
 
 ```bash
-dotnet restore SurrealDb.Operator.slnx
-dotnet build SurrealDb.Operator.slnx
-dotnet test SurrealDb.Operator.slnx
+just restore    # restore NuGet packages
+just build      # compile
+just test-unit  # CRD validation tests (no cluster needed)
+just test       # all tests including integration (requires k0s)
 ```
+
+### Regenerate CRDs
+
+After modifying `SurrealDbCluster.cs` schema fields, regenerate the CRD manifest:
+
+```bash
+just gen-crds
+```
+
+This restores the KubeOps CLI tool, invokes `dotnet kubeops generate crds`, and copies the result to `deploy/crds/surrealdbcluster-crd.yaml`.
 
 ### Publish container image locally
 
 ```bash
-dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
-  -c Release \
-  /p:ContainerImageTag=dev
+just publish dev
 ```
 
 The container is published using `dotnet publish` with `EnableSdkContainerSupport` — no Dockerfile required.
@@ -316,9 +348,7 @@ The container is published using `dotnet publish` with `EnableSdkContainerSuppor
 ### Run against a cluster
 
 ```bash
-# Set KUBECONFIG and run the operator locally
-export KUBECONFIG=~/.kube/config
-dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
+just run   # uses KUBECONFIG=/var/lib/k0s/pki/admin.conf
 ```
 
 ## Contributing
@@ -326,7 +356,7 @@ dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feat/my-feature`)
 3. Make changes following the conventions in [CLAUDE.md](CLAUDE.md)
-4. Run tests: `dotnet test SurrealDb.Operator.slnx`
+4. Run tests: `just test-unit`
 5. Commit with conventional commits (`feat:`, `fix:`, `refactor:`, etc.)
 6. Open a pull request
 
