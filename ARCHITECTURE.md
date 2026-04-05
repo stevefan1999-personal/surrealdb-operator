@@ -124,17 +124,21 @@ SurrealDbCluster CR created/updated
 ┌───────────────────────┐
 │ SurrealDbClusterCtrl  │
 │                       │
-│ 1. ServiceAccount     │──► Create SA (idempotent, no update)
-│ 2. [if tikv backend]  │
+│ 1. AuthSecret         │──► If rootPasswordSecretRef absent: create
+│                       │    "{cluster}-auth" Secret with random 32-char
+│                       │    password (idempotent — skipped if exists)
+│ 2. ServiceAccount     │──► Create SA (idempotent, no update)
+│ 3. [if tikv backend]  │
 │    TikvReconciler     │──► Create/update TidbCluster CR
 │    ← not ready?       │    Return early, requeue 30s
-│ 3. ConfigMap          │──► Create/update config data
-│ 4. Deployment         │──► Create/update (replicas, image, args)
-│ 5. Service            │──► Create (idempotent, no update)
-│ 6. [if ingress.enabled│
+│ 4. ConfigMap          │──► Create/update config data
+│ 5. Deployment         │──► Create/update (replicas, image, args)
+│ 6. Service            │──► Create (idempotent, no update)
+│ 7. [if ingress.enabled│
 │    Ingress            │──► Create/update ingress rules
-│ 7. UpdateStatus       │──► Write phase + conditions to CR
-│ 8. Requeue 5min       │
+│ 8. UpdateStatus       │──► Write phase + conditions + auth secret
+│                       │    name to CR
+│ 9. Requeue 5min       │
 └───────────────────────┘
 ```
 
