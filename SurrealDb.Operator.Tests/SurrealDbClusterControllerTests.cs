@@ -1,4 +1,3 @@
-using FluentAssertions;
 using k8s.Models;
 using KubeOps.Abstractions.Reconciliation;
 using KubeOps.KubernetesClient;
@@ -7,7 +6,6 @@ using NSubstitute;
 using SurrealDb.Operator.Controllers;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Extensions;
-using Xunit;
 
 namespace SurrealDb.Operator.Tests;
 
@@ -45,10 +43,8 @@ public class SurrealDbClusterControllerTests
     return cluster;
   }
 
-  [Fact]
-  public async Task ReconcileAsync_CreatesDeployment_WhenNoneExists()
+  private void SetupEmptyCluster()
   {
-    var cluster = MakeCluster();
     _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
       .Returns((V1ServiceAccount?)null);
     _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -57,11 +53,13 @@ public class SurrealDbClusterControllerTests
       .Returns((V1Deployment?)null);
     _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
       .Returns((V1Service?)null);
-    _client.GetAsync<V1Deployment>(
-      KubernetesExtensions.GetDeploymentName(cluster.Metadata.Name),
-      cluster.Metadata.NamespaceProperty,
-      Arg.Any<CancellationToken>())
-      .Returns((V1Deployment?)null);
+  }
+
+  [Test]
+  public async Task ReconcileAsync_CreatesDeployment_WhenNoneExists()
+  {
+    var cluster = MakeCluster();
+    SetupEmptyCluster();
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
@@ -70,7 +68,7 @@ public class SurrealDbClusterControllerTests
       Arg.Any<CancellationToken>());
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_UpdatesDeployment_WhenSpecChanges()
   {
     var cluster = MakeCluster(configure: spec => spec.Surrealdb.Replicas = 3);
@@ -96,18 +94,11 @@ public class SurrealDbClusterControllerTests
       Arg.Any<CancellationToken>());
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_CreatesService_WhenNoneExists()
   {
     var cluster = MakeCluster();
-    _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ServiceAccount?)null);
-    _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ConfigMap?)null);
-    _client.GetAsync<V1Deployment>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Deployment?)null);
-    _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Service?)null);
+    SetupEmptyCluster();
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
@@ -116,7 +107,7 @@ public class SurrealDbClusterControllerTests
       Arg.Any<CancellationToken>());
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_CreatesIngress_WhenEnabled()
   {
     var cluster = MakeCluster(configure: spec =>
@@ -127,14 +118,7 @@ public class SurrealDbClusterControllerTests
         new SurrealDbCluster.IngressHostSpec { Host = "surrealdb.example.com" },
       ];
     });
-    _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ServiceAccount?)null);
-    _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ConfigMap?)null);
-    _client.GetAsync<V1Deployment>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Deployment?)null);
-    _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Service?)null);
+    SetupEmptyCluster();
     _client.GetAsync<V1Ingress>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
       .Returns((V1Ingress?)null);
 
@@ -145,44 +129,30 @@ public class SurrealDbClusterControllerTests
       Arg.Any<CancellationToken>());
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_DoesNotCreateIngress_WhenDisabled()
   {
     var cluster = MakeCluster(configure: spec => spec.Ingress.Enabled = false);
-    _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ServiceAccount?)null);
-    _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ConfigMap?)null);
-    _client.GetAsync<V1Deployment>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Deployment?)null);
-    _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Service?)null);
+    SetupEmptyCluster();
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
     await _client.DidNotReceive().CreateAsync(Arg.Any<V1Ingress>(), Arg.Any<CancellationToken>());
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_ReturnsSuccessWithFiveMinuteRequeue()
   {
     var cluster = MakeCluster();
-    _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ServiceAccount?)null);
-    _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ConfigMap?)null);
-    _client.GetAsync<V1Deployment>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Deployment?)null);
-    _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Service?)null);
+    SetupEmptyCluster();
 
     var result = await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
-    result.Should().NotBeNull();
-    result.RequeueAfter.Should().Be(TimeSpan.FromMinutes(5));
+    await Assert.That(result).IsNotNull();
+    await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromMinutes(5));
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_SetsStatusPhaseRunning_WhenAllReplicasReady()
   {
     var cluster = MakeCluster(configure: spec => spec.Surrealdb.Replicas = 1);
@@ -203,11 +173,11 @@ public class SurrealDbClusterControllerTests
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
-    cluster.Status.Phase.Should().Be(ClusterPhase.Running);
-    cluster.Status.Surrealdb.ReadyReplicas.Should().Be(1);
+    await Assert.That(cluster.Status.Phase).IsEqualTo(ClusterPhase.Running);
+    await Assert.That(cluster.Status.Surrealdb.ReadyReplicas).IsEqualTo(1);
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_SetsStatusPhaseProvisioning_WhenReplicasNotReady()
   {
     var cluster = MakeCluster(configure: spec => spec.Surrealdb.Replicas = 3);
@@ -228,10 +198,10 @@ public class SurrealDbClusterControllerTests
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
-    cluster.Status.Phase.Should().Be(ClusterPhase.Provisioning);
+    await Assert.That(cluster.Status.Phase).IsEqualTo(ClusterPhase.Provisioning);
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_SetsReadyCondition_WhenAllReplicasReady()
   {
     var cluster = MakeCluster(configure: spec => spec.Surrealdb.Replicas = 1);
@@ -252,24 +222,16 @@ public class SurrealDbClusterControllerTests
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
-    cluster.Status.Conditions.Should().NotBeNull();
-    cluster.Status.Conditions!
-      .Single(c => c.Type == "Ready")
-      .Status.Should().Be("True");
+    await Assert.That(cluster.Status.Conditions).IsNotNull();
+    var readyCondition = cluster.Status.Conditions!.Single(c => c.Type == "Ready");
+    await Assert.That(readyCondition.Status).IsEqualTo("True");
   }
 
-  [Fact]
+  [Test]
   public async Task ReconcileAsync_CreatesOwnerReferences_OnAllResources()
   {
     var cluster = MakeCluster();
-    _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ServiceAccount?)null);
-    _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ConfigMap?)null);
-    _client.GetAsync<V1Deployment>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Deployment?)null);
-    _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Service?)null);
+    SetupEmptyCluster();
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
@@ -286,11 +248,11 @@ public class SurrealDbClusterControllerTests
       Arg.Any<CancellationToken>());
   }
 
-  [Fact]
+  [Test]
   public async Task DeletedAsync_ReturnsSuccess()
   {
     var cluster = MakeCluster();
     var result = await _controller.DeletedAsync(cluster, CancellationToken.None);
-    result.Should().NotBeNull();
+    await Assert.That(result).IsNotNull();
   }
 }

@@ -7,7 +7,7 @@
     <RuntimeIdentifiers>linux-musl-x64;linux-musl-arm64</RuntimeIdentifiers>
     <ContainerRuntimeIdentifiers>linux-musl-x64;linux-musl-arm64</ContainerRuntimeIdentifiers>
     <ContainerFamily>alpine</ContainerFamily>
-    <SelfContained>true</SelfContained>
+    <SelfContained Condition="'$(IsPublishing)' == 'true'">true</SelfContained>
     <ContainerRegistry>ghcr.io</ContainerRegistry>
     <ContainerRepository>stevefan1999-personal/surrealdb-operator</ContainerRepository>
   </PropertyGroup>

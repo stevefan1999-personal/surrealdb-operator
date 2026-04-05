@@ -1,8 +1,8 @@
-using FluentAssertions;
+using System.Reflection;
 using k8s.Models;
+using KubeOps.Abstractions.Entities.Attributes;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Crd.External;
-using Xunit;
 
 namespace SurrealDb.Operator.Crd.Tests;
 
@@ -10,308 +10,307 @@ public class SurrealDbClusterTests
 {
   // ── Attribute metadata ──────────────────────────────────────────────
 
-  [Fact]
-  public void SurrealDbCluster_HasCorrectKubernetesEntityAttributes()
+  [Test]
+  public async Task SurrealDbCluster_HasCorrectKubernetesEntityAttributes()
   {
-    typeof(SurrealDbCluster).Should()
-      .BeDecoratedWith<KubernetesEntityAttribute>(a =>
-        a.Group == "surrealdb.io" &&
-        a.ApiVersion == "v1alpha1" &&
-        a.Kind == "SurrealDbCluster");
+    var attr = typeof(SurrealDbCluster).GetCustomAttribute<KubernetesEntityAttribute>();
+    await Assert.That(attr).IsNotNull();
+    await Assert.That(attr!.Group).IsEqualTo("surrealdb.io");
+    await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
+    await Assert.That(attr.Kind).IsEqualTo("SurrealDbCluster");
   }
 
   // ── Instantiation ───────────────────────────────────────────────────
 
-  [Fact]
-  public void SurrealDbCluster_CanBeInstantiatedWithDefaults()
+  [Test]
+  public async Task SurrealDbCluster_CanBeInstantiatedWithDefaults()
   {
     var cluster = new SurrealDbCluster();
-    cluster.Should().NotBeNull();
+    await Assert.That(cluster).IsNotNull();
   }
 
   // ── SurrealDbClusterSpec defaults ────────────────────────────────────
 
-  [Fact]
-  public void SurrealDbClusterSpec_MandatoryNestedSpecsAreInitialized()
+  [Test]
+  public async Task SurrealDbClusterSpec_MandatoryNestedSpecsAreInitialized()
   {
     var spec = new SurrealDbCluster.SurrealDbClusterSpec();
 
-    spec.Surrealdb.Should().NotBeNull();
-    spec.Storage.Should().NotBeNull();
-    spec.Service.Should().NotBeNull();
-    spec.ServiceAccount.Should().NotBeNull();
-    spec.UpdateStrategy.Should().NotBeNull();
+    await Assert.That(spec.Surrealdb).IsNotNull();
+    await Assert.That(spec.Storage).IsNotNull();
+    await Assert.That(spec.Service).IsNotNull();
+    await Assert.That(spec.ServiceAccount).IsNotNull();
+    await Assert.That(spec.UpdateStrategy).IsNotNull();
   }
 
-  [Fact]
-  public void SurrealDbClusterSpec_OptionalFieldsDefaultToNull()
+  [Test]
+  public async Task SurrealDbClusterSpec_OptionalFieldsDefaultToNull()
   {
     var spec = new SurrealDbCluster.SurrealDbClusterSpec();
 
-    spec.Backup.Should().BeNull();
-    spec.NodeSelector.Should().BeNull();
-    spec.Tolerations.Should().BeNull();
-    spec.Affinity.Should().BeNull();
-    spec.PodAnnotations.Should().BeNull();
-    spec.ExtraEnv.Should().BeNull();
-    spec.ExtraVolumes.Should().BeNull();
-    spec.ExtraVolumeMounts.Should().BeNull();
-    spec.InitContainers.Should().BeNull();
-    spec.ExtraContainers.Should().BeNull();
+    await Assert.That(spec.Backup).IsNull();
+    await Assert.That((object?)spec.NodeSelector).IsNull();
+    await Assert.That(spec.Tolerations).IsNull();
+    await Assert.That(spec.Affinity).IsNull();
+    await Assert.That((object?)spec.PodAnnotations).IsNull();
+    await Assert.That(spec.ExtraEnv).IsNull();
+    await Assert.That(spec.ExtraVolumes).IsNull();
+    await Assert.That(spec.ExtraVolumeMounts).IsNull();
+    await Assert.That(spec.InitContainers).IsNull();
+    await Assert.That(spec.ExtraContainers).IsNull();
   }
 
   // ── SurrealDbSpec defaults ───────────────────────────────────────────
 
-  [Fact]
-  public void SurrealDbSpec_HasCorrectDefaults()
+  [Test]
+  public async Task SurrealDbSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.SurrealDbSpec();
 
-    spec.Replicas.Should().Be(1);
-    spec.Port.Should().Be(8000);
-    spec.LogLevel.Should().Be("info");
-    spec.Image.Should().NotBeNull();
-    spec.Auth.Should().BeNull();
-    spec.Resources.Should().BeNull();
+    await Assert.That(spec.Replicas).IsEqualTo(1);
+    await Assert.That(spec.Port).IsEqualTo(8000);
+    await Assert.That(spec.LogLevel).IsEqualTo("info");
+    await Assert.That(spec.Image).IsNotNull();
+    await Assert.That(spec.Auth).IsNull();
+    await Assert.That(spec.Resources).IsNull();
   }
 
   // ── ImageSpec defaults ───────────────────────────────────────────────
 
-  [Fact]
-  public void ImageSpec_HasCorrectDefaults()
+  [Test]
+  public async Task ImageSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.ImageSpec();
 
-    spec.Repository.Should().Be("surrealdb/surrealdb");
-    spec.Tag.Should().Be("latest");
-    spec.PullPolicy.Should().Be("IfNotPresent");
+    await Assert.That(spec.Repository).IsEqualTo("surrealdb/surrealdb");
+    await Assert.That(spec.Tag).IsEqualTo("latest");
+    await Assert.That(spec.PullPolicy).IsEqualTo("IfNotPresent");
   }
 
-  [Fact]
-  public void ImageSpec_FullImageConcatenatesRepositoryAndTag()
+  [Test]
+  public async Task ImageSpec_FullImageConcatenatesRepositoryAndTag()
   {
     var spec = new SurrealDbCluster.ImageSpec { Repository = "surrealdb/surrealdb", Tag = "v1.5.0" };
-    spec.FullImage.Should().Be("surrealdb/surrealdb:v1.5.0");
+    await Assert.That(spec.FullImage).IsEqualTo("surrealdb/surrealdb:v1.5.0");
   }
 
   // ── StorageSpec defaults ─────────────────────────────────────────────
 
-  [Fact]
-  public void StorageSpec_DefaultsToMemoryBackend()
+  [Test]
+  public async Task StorageSpec_DefaultsToMemoryBackend()
   {
     var spec = new SurrealDbCluster.StorageSpec();
 
-    spec.Backend.Should().Be(StorageBackend.Memory);
-    spec.Tikv.Should().BeNull();
-    spec.Persistence.Should().BeNull();
+    await Assert.That(spec.Backend).IsEqualTo(StorageBackend.Memory);
+    await Assert.That(spec.Tikv).IsNull();
+    await Assert.That(spec.Persistence).IsNull();
   }
 
   // ── TikvSpec defaults ────────────────────────────────────────────────
 
-  [Fact]
-  public void TikvSpec_HasCorrectDefaults()
+  [Test]
+  public async Task TikvSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.TikvSpec();
 
-    spec.PdReplicas.Should().Be(3);
-    spec.TikvReplicas.Should().Be(3);
-    spec.PdStorage.Should().NotBeNull();
-    spec.TikvStorage.Should().NotBeNull();
-    spec.PdStorage!.Size.Should().Be("1Gi");
-    spec.TikvStorage!.Size.Should().Be("10Gi");
+    await Assert.That(spec.PdReplicas).IsEqualTo(3);
+    await Assert.That(spec.TikvReplicas).IsEqualTo(3);
+    await Assert.That(spec.PdStorage).IsNotNull();
+    await Assert.That(spec.TikvStorage).IsNotNull();
+    await Assert.That(spec.PdStorage!.Size).IsEqualTo("1Gi");
+    await Assert.That(spec.TikvStorage!.Size).IsEqualTo("10Gi");
   }
 
   // ── PersistenceSpec defaults ──────────────────────────────────────────
 
-  [Fact]
-  public void PersistenceSpec_HasCorrectDefaults()
+  [Test]
+  public async Task PersistenceSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.PersistenceSpec();
 
-    spec.Enabled.Should().BeFalse();
-    spec.Size.Should().Be("10Gi");
-    spec.StorageClassName.Should().BeNull();
-    spec.AccessModes.Should().ContainSingle().Which.Should().Be("ReadWriteOnce");
+    await Assert.That(spec.Enabled).IsFalse();
+    await Assert.That(spec.Size).IsEqualTo("10Gi");
+    await Assert.That(spec.StorageClassName).IsNull();
+    await Assert.That(spec.AccessModes).HasCount().EqualTo(1);
+    await Assert.That(spec.AccessModes[0]).IsEqualTo("ReadWriteOnce");
   }
 
   // ── ServiceSpec defaults ─────────────────────────────────────────────
 
-  [Fact]
-  public void ServiceSpec_HasCorrectDefaults()
+  [Test]
+  public async Task ServiceSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.ServiceSpec();
 
-    spec.Type.Should().Be("ClusterIP");
-    spec.Port.Should().Be(8000);
+    await Assert.That(spec.Type).IsEqualTo("ClusterIP");
+    await Assert.That(spec.Port).IsEqualTo(8000);
   }
 
   // ── BackupSpec defaults ──────────────────────────────────────────────
 
-  [Fact]
-  public void BackupSpec_HasCorrectDefaults()
+  [Test]
+  public async Task BackupSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.BackupSpec();
 
-    spec.Enabled.Should().BeFalse();
-    spec.Schedule.Should().Be("0 */6 * * *");
-    spec.RepositorySecretRef.Should().BeNull();
-    spec.Retain.Should().NotBeNull();
-    spec.PruneIntervalDays.Should().Be(14);
+    await Assert.That(spec.Enabled).IsFalse();
+    await Assert.That(spec.Schedule).IsEqualTo("0 */6 * * *");
+    await Assert.That(spec.RepositorySecretRef).IsNull();
+    await Assert.That(spec.Retain).IsNotNull();
+    await Assert.That(spec.PruneIntervalDays).IsEqualTo(14);
   }
 
-  [Fact]
-  public void RetentionSpec_HasCorrectDefaults()
+  [Test]
+  public async Task RetentionSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.RetentionSpec();
 
-    spec.Hourly.Should().Be(6);
-    spec.Daily.Should().Be(5);
-    spec.Weekly.Should().Be(4);
-    spec.Monthly.Should().Be(2);
-    spec.Yearly.Should().Be(1);
+    await Assert.That(spec.Hourly).IsEqualTo(6);
+    await Assert.That(spec.Daily).IsEqualTo(5);
+    await Assert.That(spec.Weekly).IsEqualTo(4);
+    await Assert.That(spec.Monthly).IsEqualTo(2);
+    await Assert.That(spec.Yearly).IsEqualTo(1);
   }
 
   // ── ServiceAccountSpec / UpdateStrategySpec defaults ─────────────────
 
-  [Fact]
-  public void ServiceAccountSpec_HasCorrectDefaults()
+  [Test]
+  public async Task ServiceAccountSpec_HasCorrectDefaults()
   {
     var spec = new SurrealDbCluster.ServiceAccountSpec();
 
-    spec.Create.Should().BeTrue();
-    spec.Name.Should().BeNull();
+    await Assert.That(spec.Create).IsTrue();
+    await Assert.That(spec.Name).IsNull();
   }
 
-  [Fact]
-  public void UpdateStrategySpec_DefaultsToRollingUpdate()
+  [Test]
+  public async Task UpdateStrategySpec_DefaultsToRollingUpdate()
   {
     var spec = new SurrealDbCluster.UpdateStrategySpec();
-    spec.Type.Should().Be("RollingUpdate");
+    await Assert.That(spec.Type).IsEqualTo("RollingUpdate");
   }
 
   // ── Status types ─────────────────────────────────────────────────────
 
-  [Fact]
-  public void SurrealDbClusterStatus_DefaultsPhaseToPending()
+  [Test]
+  public async Task SurrealDbClusterStatus_DefaultsPhaseToPending()
   {
     var status = new SurrealDbCluster.SurrealDbClusterStatus();
 
-    status.Phase.Should().Be(ClusterPhase.Pending);
-    status.Tikv.Should().BeNull();
-    status.Backup.Should().BeNull();
-    status.Conditions.Should().BeNull();
+    await Assert.That(status.Phase).IsEqualTo(ClusterPhase.Pending);
+    await Assert.That(status.Tikv).IsNull();
+    await Assert.That(status.Backup).IsNull();
+    await Assert.That(status.Conditions).IsNull();
   }
 
-  [Fact]
-  public void SurrealDbClusterStatus_AcceptsV1Conditions()
+  [Test]
+  public async Task SurrealDbClusterStatus_AcceptsV1Conditions()
   {
     var status = new SurrealDbCluster.SurrealDbClusterStatus
     {
       Phase = ClusterPhase.Running,
       Conditions =
       [
-        new() { Type = "Ready",       Status = "True",  Reason = "AllComponentsReady" },
-        new() { Type = "TiKVReady",   Status = "True",  Reason = "TiKVHealthy" },
-        new() { Type = "BackupHealthy", Status = "True", Reason = "BackupSucceeded" },
+        new() { Type = "Ready",         Status = "True",  Reason = "AllComponentsReady" },
+        new() { Type = "TiKVReady",     Status = "True",  Reason = "TiKVHealthy" },
+        new() { Type = "BackupHealthy", Status = "True",  Reason = "BackupSucceeded" },
       ]
     };
 
-    status.Phase.Should().Be(ClusterPhase.Running);
-    status.Conditions.Should().HaveCount(3);
-    status.Conditions!.Should().ContainSingle(c => c.Type == "Ready" && c.Status == "True");
+    await Assert.That(status.Phase).IsEqualTo(ClusterPhase.Running);
+    await Assert.That(status.Conditions).HasCount().EqualTo(3);
+    await Assert.That(status.Conditions!.Single(c => c.Type == "Ready").Status).IsEqualTo("True");
   }
 
-  [Fact]
-  public void TikvStatus_HasCorrectDefaults()
+  [Test]
+  public async Task TikvStatus_HasCorrectDefaults()
   {
     var status = new SurrealDbCluster.TikvStatus();
 
-    status.PdReady.Should().BeFalse();
-    status.TikvReady.Should().BeFalse();
-    status.PdReplicas.Should().Be(0);
-    status.TikvReplicas.Should().Be(0);
+    await Assert.That(status.PdReady).IsFalse();
+    await Assert.That(status.TikvReady).IsFalse();
+    await Assert.That(status.PdReplicas).IsEqualTo(0);
+    await Assert.That(status.TikvReplicas).IsEqualTo(0);
   }
 
   // ── Enum values ──────────────────────────────────────────────────────
 
-  [Fact]
-  public void ClusterPhase_HasAllExpectedValues()
+  [Test]
+  public async Task ClusterPhase_HasAllExpectedValues()
   {
-    Enum.GetValues<ClusterPhase>().Should().BeEquivalentTo(new[]
-    {
-      ClusterPhase.Pending,
-      ClusterPhase.Provisioning,
-      ClusterPhase.Running,
-      ClusterPhase.Scaling,
-      ClusterPhase.Upgrading,
-      ClusterPhase.Failed,
-      ClusterPhase.Deleting,
-    });
+    var values = Enum.GetValues<ClusterPhase>();
+    await Assert.That(values).HasCount().EqualTo(7);
+    await Assert.That(values).Contains(ClusterPhase.Pending);
+    await Assert.That(values).Contains(ClusterPhase.Provisioning);
+    await Assert.That(values).Contains(ClusterPhase.Running);
+    await Assert.That(values).Contains(ClusterPhase.Scaling);
+    await Assert.That(values).Contains(ClusterPhase.Upgrading);
+    await Assert.That(values).Contains(ClusterPhase.Failed);
+    await Assert.That(values).Contains(ClusterPhase.Deleting);
   }
 
-  [Fact]
-  public void StorageBackend_HasAllExpectedValues()
+  [Test]
+  public async Task StorageBackend_HasAllExpectedValues()
   {
-    Enum.GetValues<StorageBackend>().Should().BeEquivalentTo(new[]
-    {
-      StorageBackend.Memory,
-      StorageBackend.TiKV,
-      StorageBackend.RocksDb,
-    });
+    var values = Enum.GetValues<StorageBackend>();
+    await Assert.That(values).HasCount().EqualTo(3);
+    await Assert.That(values).Contains(StorageBackend.Memory);
+    await Assert.That(values).Contains(StorageBackend.TiKV);
+    await Assert.That(values).Contains(StorageBackend.RocksDb);
   }
 
   // ── External type stubs ──────────────────────────────────────────────
 
-  [Fact]
-  public void TidbCluster_HasCorrectKubernetesEntityAttributes()
+  [Test]
+  public async Task TidbCluster_HasCorrectKubernetesEntityAttributes()
   {
-    typeof(TidbCluster).Should()
-      .BeDecoratedWith<KubernetesEntityAttribute>(a =>
-        a.Group == "pingcap.com" &&
-        a.ApiVersion == "v1alpha1" &&
-        a.Kind == "TidbCluster");
+    var attr = typeof(TidbCluster).GetCustomAttribute<KubernetesEntityAttribute>();
+    await Assert.That(attr).IsNotNull();
+    await Assert.That(attr!.Group).IsEqualTo("pingcap.com");
+    await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
+    await Assert.That(attr.Kind).IsEqualTo("TidbCluster");
   }
 
-  [Fact]
-  public void TidbClusterSpec_HasCorrectDefaults()
+  [Test]
+  public async Task TidbClusterSpec_HasCorrectDefaults()
   {
     var spec = new TidbCluster.TidbClusterSpec();
 
-    spec.Pd.Should().BeNull();
-    spec.Tikv.Should().BeNull();
+    await Assert.That(spec.Pd).IsNull();
+    await Assert.That(spec.Tikv).IsNull();
   }
 
-  [Fact]
-  public void TidbClusterPdSpec_DefaultsToThreeReplicas()
+  [Test]
+  public async Task TidbClusterPdSpec_DefaultsToThreeReplicas()
   {
     var spec = new TidbCluster.PdSpec();
-    spec.Replicas.Should().Be(3);
+    await Assert.That(spec.Replicas).IsEqualTo(3);
   }
 
-  [Fact]
-  public void TidbClusterTikvSpec_DefaultsToThreeReplicas()
+  [Test]
+  public async Task TidbClusterTikvSpec_DefaultsToThreeReplicas()
   {
     var spec = new TidbCluster.TikvSpec();
-    spec.Replicas.Should().Be(3);
+    await Assert.That(spec.Replicas).IsEqualTo(3);
   }
 
-  [Fact]
-  public void ReplicationSource_HasCorrectKubernetesEntityAttributes()
+  [Test]
+  public async Task ReplicationSource_HasCorrectKubernetesEntityAttributes()
   {
-    typeof(ReplicationSource).Should()
-      .BeDecoratedWith<KubernetesEntityAttribute>(a =>
-        a.Group == "volsync.backube" &&
-        a.ApiVersion == "v1alpha1" &&
-        a.Kind == "ReplicationSource");
+    var attr = typeof(ReplicationSource).GetCustomAttribute<KubernetesEntityAttribute>();
+    await Assert.That(attr).IsNotNull();
+    await Assert.That(attr!.Group).IsEqualTo("volsync.backube");
+    await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
+    await Assert.That(attr.Kind).IsEqualTo("ReplicationSource");
   }
 
-  [Fact]
-  public void ReplicationSourceSpec_FieldsDefaultToNull()
+  [Test]
+  public async Task ReplicationSourceSpec_FieldsDefaultToNull()
   {
     var spec = new ReplicationSource.ReplicationSourceSpec();
 
-    spec.SourcePVC.Should().BeNull();
-    spec.Trigger.Should().BeNull();
-    spec.Restic.Should().BeNull();
+    await Assert.That(spec.SourcePVC).IsNull();
+    await Assert.That(spec.Trigger).IsNull();
+    await Assert.That(spec.Restic).IsNull();
   }
 }
