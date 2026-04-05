@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using k8s.Models;
 using SurrealDb.Operator.Crd;
 
@@ -69,4 +70,12 @@ public static class KubernetesExtensions
   public static string GetIngressName(string clusterName) => $"{clusterName}-surrealdb";
   public static string GetTlsSecretName(string clusterName, SurrealDbCluster.TlsSpec tls) =>
     tls.SecretName ?? $"{clusterName}-tls";
+  public static string GetAuthSecretName(string clusterName) => $"{clusterName}-auth";
+
+  /// <summary>Generates a cryptographically random alphanumeric password of the given length.</summary>
+  public static string GenerateRandomPassword(int length)
+  {
+    const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    return RandomNumberGenerator.GetString(chars, length);
+  }
 }
