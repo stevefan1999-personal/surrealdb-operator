@@ -130,7 +130,7 @@ docs/                            # Research, architecture, design docs
 | SurrealDB v3.0.5 | Database engine managed by this operator | Yes |
 | TiDB Operator | Manages TiKV/PD lifecycle | Yes (for tikv backend) |
 | VolSync | PVC backup via Restic | Optional (for backup feature) |
-| cert-manager | TLS certificates | Optional (for webhooks) |
+| cert-manager v1 | Automated TLS certificate provisioning for SurrealDB pods and Ingress | Optional (for `spec.tls.enabled`) |
 
 ## Known Issues
 
