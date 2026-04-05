@@ -1,0 +1,55 @@
+# SurrealDB with RocksDB persistent storage and auto-generated auth.
+# No auth config needed — the operator creates a "{cluster}-auth" Secret
+# with a random 32-char root password automatically.
+#
+# IMPORTANT: RocksDB uses a single-writer LOCK file. The operator sets
+# Recreate update strategy to prevent two pods competing for the lock.
+#
+# Prerequisites:
+#   - A default StorageClass (or specify storageClassName)
+#   - Create the PVC before applying (or use a dynamic provisioner)
+#
+# kubectl apply -f samples/deploy/examples/14-auto-auth-rocksdb.yaml
+#
+# Retrieve auto-generated password:
+#   kubectl get secret rocksdb-auto-auth -o jsonpath='{.data.password}' | base64 -d
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rocksdb-auto-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: rocksdb-auto
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+  storage:
+    backend: rocksdb
+    persistence:
+      enabled: true
+      size: 5Gi
+  service:
+    type: ClusterIP
+    port: 8000
+  updateStrategy:
+    type: Recreate
+  # No auth specified — operator auto-generates "{name}-auth" Secret
+  # with username=root and a random 32-char password.

@@ -1,0 +1,43 @@
+# SurrealDB with TiKV distributed storage and auto-generated auth.
+# No auth config needed — the operator creates a "{cluster}-auth" Secret
+# with a random 32-char root password automatically.
+#
+# Prerequisites:
+#   - TiDB Operator installed (helm install tidb-operator pingcap/tidb-operator)
+#
+# kubectl apply -f samples/deploy/examples/15-auto-auth-tikv.yaml
+#
+# Retrieve auto-generated password:
+#   kubectl get secret tikv-auto-auth -o jsonpath='{.data.password}' | base64 -d
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: tikv-auto
+spec:
+  surrealdb:
+    replicas: 2
+    image:
+      tag: v3.0.5
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 2Gi
+  storage:
+    backend: tikv
+    tikv:
+      version: v8.5.0
+      pdReplicas: 1
+      tikvReplicas: 1
+      pdStorage:
+        size: 1Gi
+      tikvStorage:
+        size: 5Gi
+  service:
+    type: ClusterIP
+    port: 8000
+  # No auth specified — operator auto-generates "{name}-auth" Secret
+  # with username=root and a random 32-char password.
