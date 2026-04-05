@@ -14,26 +14,29 @@ The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://git
 │  │  SurrealDB Operator  │   │   TiDB Operator (ext)  │  │
 │  │  ┌────────────────┐  │   │   Manages TiKV/PD      │  │
 │  │  │ Cluster Ctrl   │──┼───┤   StatefulSets         │  │
-│  │  ├────────────────┤  │   └────────────────────────┘  │
-│  │  │ Scaling Ctrl   │  │                               │
-│  │  ├────────────────┤  │   ┌────────────────────────┐  │
-│  │  │ Backup Ctrl    │──┼───┤   VolSync (ext)        │  │
-│  │  └────────────────┘  │   │   ReplicationSource    │  │
-│  └──────────────────────┘   └────────────────────────┘  │
+│  │  │ (single ctrl)  │  │   └────────────────────────┘  │
+│  │  │                │  │                               │
+│  │  │ TikvReconciler │  │   ┌────────────────────────┐  │
+│  │  │ BackupReconcil │──┼───┤   VolSync (ext)        │  │
+│  │  │ (static exts)  │  │   │   ReplicationSource    │  │
+│  │  └────────────────┘  │   └────────────────────────┘  │
+│  └──────────────────────┘                               │
 │                                                         │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │
 │  │ SurrealDB    │  │ SurrealDB    │  │ SurrealDB    │  │
-│  │ Pod (n=3)    │  │ Pod          │  │ Pod          │  │
+│  │ Pod (n=1..N) │  │ Pod          │  │ Pod          │  │
 │  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘  │
 │         └──────────────────┼──────────────────┘         │
 │                            │ tikv://pd:2379             │
 │  ┌──────────────┐  ┌──────┴───────┐  ┌──────────────┐  │
 │  │ PD           │  │ TiKV         │  │ TiKV         │  │
 │  │ StatefulSet  │  │ StatefulSet  │  │ StatefulSet  │  │
-│  │ (n=3)        │  │ (n=3)        │  │              │  │
+│  │ (n=1..N)     │  │ (n=1..N)     │  │              │  │
 │  └──────────────┘  └──────────────┘  └──────────────┘  │
 └─────────────────────────────────────────────────────────┘
 ```
+
+> **Note:** There is a single `SurrealDbClusterController`. Scaling is handled inline by reconciling Deployment replicas. `TikvReconciler` and `BackupReconciler` are static extension classes invoked from the controller, not separate controller registrations.
 
 ## CRD Hierarchy
 
@@ -54,19 +57,25 @@ SurrealDbCluster CR created/updated
         │
         ▼
 ┌───────────────────────┐
-│ SurrealDbCluster      │
-│ Controller            │
+│ SurrealDbClusterCtrl  │
 │                       │
-│ 1. Validate spec      │
-│ 2. Reconcile TiKV     │──► Create/update TikvCluster CR
-│ 3. Wait for TiKV ready│    (TiDB Operator handles the rest)
-│ 4. Reconcile SurrealDB│──► Create/update Deployment + Service
-│ 5. Reconcile Ingress  │──► Create/update Ingress (if enabled)
-│ 6. Reconcile Backup   │──► Create/update VolSync ReplicationSource
-│ 7. Update status      │
-│ 8. Requeue (5min)     │
+│ 1. ServiceAccount     │──► Create SA (idempotent, no update)
+│ 2. [if tikv backend]  │
+│    TikvReconciler     │──► Create/update TidbCluster CR
+│    ← not ready?       │    Return early, requeue 30s
+│ 3. ConfigMap          │──► Create/update config data
+│ 4. Deployment         │──► Create/update (replicas, image, args)
+│ 5. Service            │──► Create (idempotent, no update)
+│ 6. [if ingress.enabled│
+│    Ingress            │──► Create/update ingress rules
+│ 7. UpdateStatus       │──► Write phase + conditions to CR
+│ 8. Requeue 5min       │
 └───────────────────────┘
 ```
+
+> **Note:** Backup reconciliation (`BackupReconciler`) is implemented as a static helper class
+> but is not yet wired into the controller's reconcile loop. VolSync integration is scaffolded
+> for a future release.
 
 ## Project Structure
 
@@ -75,11 +84,23 @@ SurrealDb.Operator.slnx          # Solution (new slnx format)
 Directory.Build.props             # Shared build properties
 Directory.Packages.props          # Central package management
 SurrealDb.Operator.Crd/          # CRD entity definitions (class library)
-SurrealDb.Operator/              # Operator binary (controllers, finalizers)
-SurrealDb.Operator.Tests/        # Unit tests
-SurrealDb.Operator.Crd.Tests/    # CRD validation tests
+  External/                      #   Stub types for TidbCluster, ReplicationSource CRDs
+SurrealDb.Operator/              # Operator binary (controllers, reconcilers)
+  Controllers/                   #   SurrealDbClusterController
+  Extensions/                    #   KubernetesExtensions, TikvReconciler, BackupReconciler
+SurrealDb.Operator.Tests/        # Unit + integration tests
+  Integration/                   #   K0sOperatorFixture + integration test classes
+SurrealDb.Operator.Crd.Tests/    # CRD default/validation tests
+samples/                         # Demo applications using the SurrealDB .NET SDK
+  SurrealDb.Demo.Console/        #   Console app: basic CRUD, live queries
+  SurrealDb.Demo.WebApi/         #   ASP.NET Core Web API: Todo CRUD with Swagger
+surrealdb.net/                   # Local checkout of SurrealDB .NET SDK (ProjectReference)
 deploy/                          # Kubernetes manifests (kustomize)
+  crds/                          #   surrealdbcluster-crd.yaml
+  kustomize/base/                #   Base operator deployment
+  kustomize/overlays/            #   production, local overlays
 docs/                            # Research, architecture, design docs
+  research/                      #   01..06 research docs
 .github/workflows/               # CI/CD (GitHub Actions)
 ```
 
@@ -90,6 +111,21 @@ docs/                            # Research, architecture, design docs
 | TiDB Operator | Manages TiKV/PD lifecycle | Yes (for tikv backend) |
 | VolSync | PVC backup via Restic | Optional (for backup feature) |
 | cert-manager | TLS certificates | Optional (for webhooks) |
+
+## Known Issues
+
+### Status update 409 conflict on first reconcile
+On the very first reconcile of a new `SurrealDbCluster`, `UpdateStatusAsync` can return HTTP 409
+(Conflict) because the resource version changes between create and the first reconcile loop.
+KubeOps requeues automatically on conflict, so this resolves itself on the next reconcile.
+The reconcile log will show a warning like `"Conflict updating status"` — this is expected and not
+a bug in the controller logic.
+
+### Proxy bypass required for .NET HTTP client
+.NET's `HttpClient` does not support CIDR-notation `NO_PROXY` entries (e.g. `10.0.0.0/8`).
+The k0s API server IP must be listed explicitly in `NO_PROXY` for the operator to reach the
+cluster API when a proxy is configured. `K0sOperatorFixture.EnsureProxyBypass()` handles this
+automatically for integration tests by parsing the `kubectl config` cluster URL.
 
 ## Design Decisions
 
