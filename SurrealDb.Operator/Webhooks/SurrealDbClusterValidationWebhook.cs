@@ -29,7 +29,7 @@ public class SurrealDbClusterValidationWebhook(
 
     if (entity.Spec.Storage.Backend == StorageBackend.TiKV)
     {
-      if (!await IsCrdInstalledAsync<TidbCluster>(ns, ct))
+      if (!await IsCrdInstalledAsync<TikvCluster>(ns, ct))
       {
         logger.LogWarning(
           "SurrealDbCluster {Name}: denied — TiDB Operator not installed",
