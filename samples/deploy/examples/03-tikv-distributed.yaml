@@ -1,0 +1,49 @@
+# SurrealDB with TiKV distributed storage backend.
+# Requires TiDB Operator installed (helm install tidb-operator pingcap/tidb-operator).
+# The operator creates a TidbCluster CR → TiDB Operator provisions PD + TiKV StatefulSets.
+# SurrealDB connects to TiKV via tikv://{name}-tikv-pd:2379.
+#
+# kubectl apply -f samples/deploy/examples/03-tikv-distributed.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-tikv-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: tikv-cluster
+spec:
+  surrealdb:
+    replicas: 3
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-tikv-auth
+        key: password
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 2Gi
+  storage:
+    backend: tikv
+    tikv:
+      version: v8.5.0
+      pdReplicas: 3
+      tikvReplicas: 3
+      pdStorage:
+        size: 1Gi
+      tikvStorage:
+        size: 10Gi
+  service:
+    type: ClusterIP
+    port: 8000

@@ -1,0 +1,54 @@
+# SurrealDB with RocksDB backend and persistent storage.
+# Data survives pod restarts via PVC.
+# Requires a default StorageClass or explicit storageClassName.
+#
+# kubectl apply -f samples/deploy/examples/02-rocksdb-persistent.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-rocksdb-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rocksdb-cluster-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: rocksdb-cluster
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-rocksdb-auth
+        key: password
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 2Gi
+  storage:
+    backend: rocksdb
+    persistence:
+      enabled: true
+      size: 10Gi
+  service:
+    type: ClusterIP
+    port: 8000

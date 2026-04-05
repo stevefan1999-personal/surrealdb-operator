@@ -1,0 +1,40 @@
+# SurrealDB exposed via cloud LoadBalancer.
+# Use on AWS/GCP/Azure with a cloud load-balancer controller.
+# Gets an external IP automatically.
+#
+# kubectl apply -f samples/deploy/examples/08-loadbalancer-cloud.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-lb-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: lb-cluster
+spec:
+  surrealdb:
+    replicas: 2
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-lb-auth
+        key: password
+    resources:
+      requests:
+        cpu: "1"
+        memory: 1Gi
+      limits:
+        cpu: "4"
+        memory: 4Gi
+  storage:
+    backend: memory
+  service:
+    type: LoadBalancer
+    port: 8000

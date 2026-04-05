@@ -1,0 +1,67 @@
+# SurrealDB exposed via Ingress with automatic TLS from cert-manager.
+# Requires: cert-manager + an Ingress controller (nginx, traefik, etc.).
+# The operator creates both the Service and the Ingress with cert-manager annotation.
+#
+# kubectl apply -f samples/deploy/examples/05-ingress-tls.yaml
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: admin@example.com
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-ingress-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: ingress-cluster
+spec:
+  surrealdb:
+    replicas: 2
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-ingress-auth
+        key: password
+  storage:
+    backend: memory
+  service:
+    type: ClusterIP
+    port: 8000
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: surrealdb.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: surrealdb-ingress-tls
+        hosts:
+          - surrealdb.example.com
+  tls:
+    enabled: true
+    issuerRef:
+      name: letsencrypt-prod
+      kind: ClusterIssuer
+    dnsNames:
+      - surrealdb.example.com

@@ -1,0 +1,132 @@
+# Full production SurrealDB cluster with all features enabled:
+# - TiKV distributed storage (3 PD + 3 TiKV replicas)
+# - TLS via cert-manager (Let's Encrypt)
+# - Ingress with HTTPS
+# - Automated VolSync backups to S3
+# - Resource limits
+# - Pod scheduling constraints
+#
+# Prerequisites:
+#   - TiDB Operator installed
+#   - cert-manager installed
+#   - VolSync installed
+#   - Ingress controller (nginx) installed
+#
+# kubectl apply -f samples/deploy/examples/09-full-production.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-prod-auth
+type: Opaque
+stringData:
+  password: change-me-in-production
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-prod-restic
+type: Opaque
+stringData:
+  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-bucket/surrealdb-prod
+  RESTIC_PASSWORD: strong-encryption-password
+  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: admin@example.com
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: production
+spec:
+  surrealdb:
+    replicas: 3
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-prod-auth
+        key: password
+    resources:
+      requests:
+        cpu: "1"
+        memory: 1Gi
+      limits:
+        cpu: "4"
+        memory: 4Gi
+
+  storage:
+    backend: tikv
+    tikv:
+      version: v8.5.0
+      pdReplicas: 3
+      tikvReplicas: 3
+      pdStorage:
+        size: 10Gi
+      tikvStorage:
+        size: 100Gi
+
+  service:
+    type: ClusterIP
+    port: 8000
+
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: surrealdb.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: surrealdb-prod-ingress-tls
+        hosts:
+          - surrealdb.example.com
+
+  tls:
+    enabled: true
+    issuerRef:
+      name: letsencrypt-prod
+      kind: ClusterIssuer
+    dnsNames:
+      - surrealdb.example.com
+      - production-surrealdb.default.svc.cluster.local
+
+  backup:
+    enabled: true
+    schedule: "0 */4 * * *"
+    repositorySecretRef:
+      name: surrealdb-prod-restic
+    pruneIntervalDays: 7
+    retain:
+      hourly: 12
+      daily: 7
+      weekly: 4
+      monthly: 6
+      yearly: 2
+
+  nodeSelector:
+    node-role.kubernetes.io/worker: ""
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: surrealdb
+      effect: NoSchedule
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"

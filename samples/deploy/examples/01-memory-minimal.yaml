@@ -1,0 +1,33 @@
+# Minimal SurrealDB cluster with in-memory storage.
+# Simplest setup — no persistence, no TiKV, no TLS.
+# Data is lost when the pod restarts.
+#
+# kubectl apply -f samples/deploy/examples/01-memory-minimal.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-memory-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: memory-minimal
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-memory-auth
+        key: password
+  storage:
+    backend: memory
+  service:
+    type: ClusterIP
+    port: 8000

@@ -1,0 +1,33 @@
+# SurrealDB exposed via NodePort for development/testing.
+# Access from outside the cluster at http://<node-ip>:30080.
+# No Ingress controller required.
+#
+# kubectl apply -f samples/deploy/examples/07-nodeport-dev.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-nodeport-auth
+type: Opaque
+stringData:
+  password: devpassword
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: nodeport-cluster
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-nodeport-auth
+        key: password
+  storage:
+    backend: memory
+  service:
+    type: NodePort
+    port: 8000

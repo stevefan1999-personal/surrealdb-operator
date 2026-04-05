@@ -1,0 +1,59 @@
+# SurrealDB with automated backups via VolSync (Restic).
+# Requires: VolSync installed (helm install volsync backube/volsync -n volsync-system --create-namespace).
+# The operator creates a ReplicationSource CR → VolSync backs up the data PVC on schedule.
+#
+# kubectl apply -f samples/deploy/examples/06-backup-volsync.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surrealdb-backup-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: restic-config
+type: Opaque
+stringData:
+  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-bucket/surrealdb-backups
+  RESTIC_PASSWORD: restic-encryption-password
+  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: backup-cluster
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: surrealdb-backup-auth
+        key: password
+  storage:
+    backend: rocksdb
+    persistence:
+      enabled: true
+      size: 10Gi
+  service:
+    type: ClusterIP
+    port: 8000
+  backup:
+    enabled: true
+    schedule: "0 */6 * * *"
+    repositorySecretRef:
+      name: restic-config
+    pruneIntervalDays: 14
+    retain:
+      hourly: 6
+      daily: 5
+      weekly: 4
+      monthly: 2
+      yearly: 1
