@@ -1,0 +1,27 @@
+# Minimal SurrealDB cluster with auto-generated root credentials.
+# No auth spec is provided — the operator creates a "{cluster}-auth" Secret
+# automatically on first reconcile with a random 32-character password.
+#
+# Retrieve the generated password after applying:
+#   kubectl get secret auto-auth-cluster-auth -o jsonpath='{.data.password}' | base64 -d
+#
+# Or discover the secret name via cluster status:
+#   kubectl get surrealdbcluster auto-auth-cluster -o jsonpath='{.status.auth.generatedSecretName}'
+#
+# kubectl apply -f samples/deploy/examples/13-auto-generated-auth.yaml
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: auto-auth-cluster
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    # auth is intentionally omitted — the operator auto-generates credentials
+  storage:
+    backend: memory
+  service:
+    type: ClusterIP
+    port: 8000
