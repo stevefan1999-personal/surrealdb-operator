@@ -39,6 +39,7 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 - **Automated backups** — VolSync `ReplicationSource` with configurable Restic retention
 - **Ingress support** — optional Ingress creation with TLS
 - **Health status** — Kubernetes-standard conditions (`Ready`, `TiKVReady`, `BackupHealthy`)
+- **Admission webhooks** — dependency pre-checks deny invalid resources at admission time (missing TiDB Operator, VolSync, cert-manager, or secrets) with clear error messages
 - **Multi-arch container** — `linux/amd64` and `linux/arm64` images published to GHCR
 
 ## Prerequisites
@@ -320,6 +321,26 @@ Backups are configured via three independent CRDs rather than `spec.backup` on t
 See [`samples/deploy/examples/10-backup-destination-s3.yaml`](samples/deploy/examples/10-backup-destination-s3.yaml),
 [`11-backup-manual.yaml`](samples/deploy/examples/11-backup-manual.yaml), and
 [`12-backup-schedule-multi-tier.yaml`](samples/deploy/examples/12-backup-schedule-multi-tier.yaml) for complete examples.
+
+### Admission Webhooks
+
+The operator registers four `ValidatingAdmissionWebhook` endpoints that run **before** any
+resource is admitted to the cluster. This provides fast, clear feedback when a prerequisite
+is missing rather than leaving a resource stuck in a failed reconcile loop.
+
+| What you try to create | Missing dependency | Error you'll see |
+|------------------------|--------------------|------------------|
+| `SurrealDbCluster` with `storage.backend: tikv` | TiDB Operator not installed | `TiDB Operator is not installed. Install tidb-operator before using storage.backend=tikv.` |
+| `SurrealDbCluster` with `tls.issuerRef` set | cert-manager not installed | `cert-manager is not installed. Install cert-manager before using spec.tls.issuerRef.` |
+| `Backup` or `BackupSchedule` | VolSync not installed | `VolSync is not installed. Deploy VolSync to enable backups.` |
+| `Backup` | `BackupDestination` not ready | `BackupDestination 'my-dest' is not ready.` |
+| `Backup` with `storage.backend: memory` | — | `Cannot backup memory backend.` |
+| `BackupDestination` (restic) | Repository secret missing | `Secret 'my-repo-secret' not found.` |
+| `BackupDestination` (rclone) | Config secret or destination path missing | `spec.rclone.destinationPath is required.` |
+
+> **Note:** The webhooks require HTTPS. KubeOps generates a self-signed TLS certificate
+> for the webhook server automatically — no cert-manager installation is needed for the
+> webhook TLS itself.
 
 ## Development
 

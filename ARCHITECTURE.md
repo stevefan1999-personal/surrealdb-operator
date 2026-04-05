@@ -22,6 +22,13 @@ The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://git
 │  │  │ BackupController            │─┼──► ReplicationSource│ │
 │  │  │ BackupScheduleController    │ │  └──────────────────┘ │
 │  │  └─────────────────────────────┘ │                        │
+│  │  ┌─────────────────────────────┐ │                        │
+│  │  │  Admission Webhooks (HTTPS) │◄├── Kubernetes API server│
+│  │  │  SurrealDbClusterValidation │ │   (ValidatingWebhook)  │
+│  │  │  BackupValidation           │ │                        │
+│  │  │  BackupScheduleValidation   │ │                        │
+│  │  │  BackupDestinationValidation│ │                        │
+│  │  └─────────────────────────────┘ │                        │
 │  └──────────────────────────────────┘                        │
 │                                                              │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐   │
@@ -42,6 +49,45 @@ The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://git
 > `TlsReconciler` are static helpers it calls inline. The three backup controllers
 > (`BackupDestinationController`, `BackupController`, `BackupScheduleController`) are
 > independent KubeOps controller registrations with their own reconcile loops.
+> The four admission webhooks intercept resource creation/update before it reaches
+> the controllers, failing fast when required dependencies are absent.
+
+## Admission Webhooks
+
+The operator exposes four `ValidatingAdmissionWebhook` endpoints. The Kubernetes API
+server calls them synchronously before admitting a resource — a `Deny` response causes
+the `kubectl apply` to fail with a human-readable message.
+
+| Webhook | Resources | What triggers a deny |
+|---------|-----------|----------------------|
+| `SurrealDbClusterValidationWebhook` | Create, Update | `storage.backend: tikv` without TiDB Operator installed; `tls.issuerRef` set without cert-manager installed |
+| `BackupValidationWebhook` | Create | VolSync not installed; named `BackupDestination` missing or `status.ready=false`; cluster missing; `storage.backend: memory` |
+| `BackupScheduleValidationWebhook` | Create | Same checks as Backup (except memory-backend restriction) |
+| `BackupDestinationValidationWebhook` | Create, Update | Restic: `repositorySecretRef` Secret not found in namespace; optional `passwordSecretRef` Secret not found; Rclone: `rcloneConfigSecretRef` Secret not found; `destinationPath` empty |
+
+### User-facing error examples
+
+```
+# Trying to create a TiKV cluster without TiDB Operator:
+Error from server: admission webhook "surrealdbcluster.surrealdb.io" denied the request:
+  TiDB Operator is not installed. Install tidb-operator before using storage.backend=tikv.
+
+# Trying to create a Backup when VolSync is absent:
+Error from server: admission webhook "backup.surrealdb.io" denied the request:
+  VolSync is not installed. Deploy VolSync to enable backups.
+
+# Trying to create a BackupDestination with a missing secret:
+Error from server: admission webhook "backupdestination.surrealdb.io" denied the request:
+  Secret 'my-repo-secret' not found.
+```
+
+### Webhook TLS
+
+The Kubernetes API server requires HTTPS to call admission webhooks. KubeOps generates
+a self-signed TLS certificate for the webhook server automatically and injects the
+`caBundle` into the `ValidatingWebhookConfiguration`. No cert-manager is required for
+the webhook TLS itself — cert-manager is only needed when `spec.tls.issuerRef` is set on
+a `SurrealDbCluster`.
 
 ## CRD Hierarchy
 
