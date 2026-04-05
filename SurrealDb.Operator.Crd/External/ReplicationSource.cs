@@ -13,6 +13,12 @@ namespace SurrealDb.Operator.Crd.External;
 [EntityScope(EntityScope.Namespaced)]
 public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSource.ReplicationSourceSpec, ReplicationSource.ReplicationSourceStatus>
 {
+  public ReplicationSource()
+  {
+    ApiVersion = "volsync.backube/v1alpha1";
+    Kind = "ReplicationSource";
+  }
+
   public class ReplicationSourceSpec
   {
     /// <summary>Name of the PersistentVolumeClaim to replicate.</summary>

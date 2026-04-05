@@ -13,6 +13,12 @@ namespace SurrealDb.Operator.Crd.External;
 [EntityScope(EntityScope.Namespaced)]
 public partial class TidbCluster : CustomKubernetesEntity<TidbCluster.TidbClusterSpec, TidbCluster.TidbClusterStatus>
 {
+  public TidbCluster()
+  {
+    ApiVersion = "pingcap.com/v1alpha1";
+    Kind = "TidbCluster";
+  }
+
   public class TidbClusterSpec
   {
     /// <summary>TiDB cluster version (e.g. "v8.5.0"). Required by TiDB Operator.</summary>

@@ -13,6 +13,12 @@ namespace SurrealDb.Operator.Crd.External;
 [EntityScope(EntityScope.Namespaced)]
 public partial class Certificate : CustomKubernetesEntity<Certificate.CertificateSpec, Certificate.CertificateStatus>
 {
+  public Certificate()
+  {
+    ApiVersion = "cert-manager.io/v1";
+    Kind = "Certificate";
+  }
+
   public class CertificateSpec
   {
     /// <summary>Name of the Secret that cert-manager will create/update with tls.crt and tls.key.</summary>
