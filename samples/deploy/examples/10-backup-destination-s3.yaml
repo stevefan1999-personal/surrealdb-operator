@@ -1,0 +1,29 @@
+# BackupDestination: Restic repository backed by AWS S3.
+# Requires: VolSync installed (helm install volsync backube/volsync -n volsync-system --create-namespace).
+# The operator validates the referenced Secret exists and sets status.ready accordingly.
+#
+# kubectl apply -f samples/deploy/examples/10-backup-destination-s3.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: restic-s3-config
+  namespace: default
+type: Opaque
+stringData:
+  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-bucket/surrealdb-backups
+  RESTIC_PASSWORD: my-restic-encryption-password
+  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupDestination
+metadata:
+  name: s3-restic
+  namespace: default
+spec:
+  method: restic
+  restic:
+    repositorySecretRef:
+      name: restic-s3-config
+    pruneIntervalDays: 14
