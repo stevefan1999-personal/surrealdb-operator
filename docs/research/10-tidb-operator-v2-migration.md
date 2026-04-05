@@ -138,3 +138,52 @@ kubectl apply -f https://github.com/pingcap/tidb-operator/releases/download/v2.0
 - PDGroup, TiKVGroup: max **40 characters**
 - Cluster: max **47 characters**
 - Individual PD/TiKV instances: max **47 characters** (group name + suffix)
+
+## Implementation Gotchas (discovered during migration)
+
+### 1. `cluster.name` is immutable after creation
+`spec.cluster.name` in PDGroup and TiKVGroup has a CEL validation rule
+`self == oldSelf`, making it immutable post-creation. The operator must
+never try to update this field on an existing resource — only read it.
+
+### 2. Volume `mounts` array is required by CRD-level CEL validation
+```yaml
+# This is rejected by v2 validation (mounts missing):
+volumes:
+- name: data
+  storage: 1Gi
+
+# Correct — mounts is required:
+volumes:
+- name: data
+  storage: 1Gi
+  mounts:
+  - type: data
+```
+Source: `x-kubernetes-validation` in the CRD schema enforces `has(self.volumes) && ('data' in self.volumes.map(v, v.name))`.
+
+### 3. Readiness semantics changed: `Ready` bool → `readyReplicas` count
+v1 exposed a single `TidbClusterStatus.Ready bool`.
+v2 exposes `status.readyReplicas int32` per group CR.
+The operator gates on `readyReplicas >= spec.replicas` for both PDGroup and TiKVGroup independently.
+
+### 4. PD service naming confirmed from source code
+The task description suggested `{pdgroup-name}-pd-client` but the actual v2 source
+(`pkg/controllers/pdgroup/tasks/util.go`) creates:
+- `InternalServiceName(name) = "{name}-pd"` (ClusterIP, port 2379) — this is what SurrealDB connects to
+- `HeadlessServiceName(name) = "{name}-pd-peer"` (headless, for peer discovery)
+
+By naming PDGroup `{clusterName}-tikv`, the PD service is `{clusterName}-tikv-pd` — same as v1,
+so `tikv://{name}-tikv-pd:2379` requires no change.
+
+### 5. v2 operator installs into `tidb-admin` namespace (same as v1)
+The `tidb-operator.yaml` creates the `tidb-admin` namespace. No namespace pre-creation needed.
+
+### 6. `--server-side` required for v2 CRD install
+The v2 CRD file is large and uses server-side apply features. `kubectl apply` without
+`--server-side` may fail with annotation size limits. Always use `--server-side`.
+
+### 7. All three CRs can share the same name (different Kinds)
+Kubernetes differentiates resources by GVK (Group/Version/Kind), so `{name}-tikv` can be
+simultaneously a `Cluster`, a `PDGroup`, and a `TiKVGroup`. This is the naming strategy used
+in this operator — single name across all three types for simplicity.
