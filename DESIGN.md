@@ -314,6 +314,53 @@ status:
     renewalTime: "2026-06-19T06:00:00Z"
 ```
 
+## Admission Webhook Design
+
+KubeOps.Operator.Web registers `ValidationWebhook<T>` subclasses as ASP.NET Core
+controllers. The operator host must use `WebApplication` (not the generic `IHost`)
+so that HTTP routing is available for the Kubernetes API server to call.
+
+### CRD Presence Probe
+
+All four webhooks share the same "is this CRD installed?" pattern:
+
+```csharp
+try {
+  await client.GetAsync<T>("__probe__", ns, ct);
+  return true;  // null = object not found, but API group is registered
+} catch (HttpOperationException e) when (e.Response.StatusCode == HttpStatusCode.NotFound) {
+  return false; // 404 = API group absent → CRD not installed
+}
+```
+
+KubeOps client returns `null` for a missing object but throws `HttpOperationException(404)`
+when the API group itself is not registered, which distinguishes "CRD installed, object absent"
+from "CRD not installed".
+
+### Webhooks
+
+| Webhook | Trigger | Checks |
+|---------|---------|--------|
+| `SurrealDbClusterValidationWebhook` | Create, Update | TiKV backend → TiDB Operator CRD present; TLS with `issuerRef` → cert-manager CRD present |
+| `BackupValidationWebhook` | Create | VolSync `ReplicationSource` CRD present; `BackupDestination` exists and `.status.ready`; cluster exists; backend ≠ Memory |
+| `BackupScheduleValidationWebhook` | Create | VolSync CRD present; `BackupDestination` exists and ready; cluster exists |
+| `BackupDestinationValidationWebhook` | Create, Update | Restic: `repositorySecretRef` secret exists, optional `passwordSecretRef` exists; Rclone: `rcloneConfigSecretRef` secret exists, `destinationPath` non-empty |
+
+### Host Registration
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddKubernetesOperator().RegisterComponents();
+builder.Services.AddControllers();
+var app = builder.Build();
+app.UseRouting();
+app.MapControllers();
+await app.RunAsync();
+```
+
+`RegisterComponents()` (KubeOps source generator output) registers all controllers,
+finalizers, and webhooks discovered in the assembly.
+
 ## Testing Strategy
 
 Test framework: **TUnit 1.0.0** with NSubstitute for mocking.
@@ -323,6 +370,9 @@ Test framework: **TUnit 1.0.0** with NSubstitute for mocking.
 - CRD default value and validation tests
 - `TikvReconciler` and `BackupReconciler` unit tests with mocked client
 - Status computation and condition-building tests
+- Admission webhook allow/deny paths (`WebhookValidationTests.cs`): 28 tests covering
+  all four webhooks — CRD probe simulation via `HttpOperationException(404)`, secret
+  existence checks, and backend-specific rejection paths
 
 ### Integration Tests (`SurrealDb.Operator.Tests/Integration/`)
 Run via `dotnet run --project` (not `dotnet test`) due to Microsoft.Testing.Platform on .NET 10:
