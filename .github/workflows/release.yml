@@ -24,6 +24,9 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore SurrealDb.Operator.slnx
 
+      - name: Restore dotnet tools
+        run: dotnet tool restore
+
       - name: Build
         run: dotnet build SurrealDb.Operator.slnx --no-restore -c Release
 
@@ -40,6 +43,14 @@ jobs:
           dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
             -c Release \
             /p:ContainerImageTag="$TAG"
+
+      - name: Generate CRD manifests
+        run: |
+          dotnet kubeops generate op surrealdb-operator \
+            SurrealDb.Operator/SurrealDb.Operator.csproj \
+            --out deploy/crds/generated/
+          cp deploy/crds/generated/surrealdbclusters_surrealdb_io.yaml deploy/crds/surrealdbcluster-crd.yaml
+          rm -rf deploy/crds/generated/
 
       - name: Package CRD and deploy manifests
         run: |
