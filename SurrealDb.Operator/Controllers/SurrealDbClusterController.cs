@@ -40,6 +40,9 @@ public class SurrealDbClusterController(
       }
     }
 
+    if (entity.Spec.Storage.Backend == StorageBackend.RocksDb)
+      await ReconcilePersistentVolumeClaim(entity, ct);
+
     await ReconcileConfigMap(entity, ct);
     await ReconcileDeployment(entity, ct);
     await ReconcileService(entity, ct);
@@ -131,6 +134,47 @@ public class SurrealDbClusterController(
     logger.LogInformation("Created ServiceAccount {Name}", saName);
   }
 
+  private async Task ReconcilePersistentVolumeClaim(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty;
+    var persistence = entity.Spec.Storage.Persistence ?? new SurrealDbCluster.PersistenceSpec();
+
+    // User provided an existing PVC — skip auto-creation
+    if (!string.IsNullOrEmpty(persistence.ExistingClaimName))
+      return;
+
+    var pvcName = $"{entity.Metadata.Name}-data";
+    var existing = await client.GetAsync<V1PersistentVolumeClaim>(pvcName, ns, ct);
+    if (existing != null)
+      return;
+
+    var pvc = new V1PersistentVolumeClaim
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = pvcName,
+        NamespaceProperty = ns,
+        Labels = KubernetesExtensions.GetCommonLabels(entity.Metadata.Name),
+        OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
+      },
+      Spec = new V1PersistentVolumeClaimSpec
+      {
+        AccessModes = persistence.AccessModes ?? ["ReadWriteOnce"],
+        StorageClassName = persistence.StorageClassName,
+        Resources = new V1VolumeResourceRequirements
+        {
+          Requests = new Dictionary<string, ResourceQuantity>
+          {
+            ["storage"] = new ResourceQuantity(persistence.Size ?? "10Gi"),
+          },
+        },
+      },
+    };
+
+    await client.CreateAsync(pvc, ct);
+    logger.LogInformation("Created PersistentVolumeClaim {Name}", pvcName);
+  }
+
   private async Task ReconcileConfigMap(SurrealDbCluster entity, CancellationToken ct)
   {
     var ns = entity.Metadata.NamespaceProperty;
@@ -199,7 +243,7 @@ public class SurrealDbClusterController(
         Name = "data",
         PersistentVolumeClaim = new V1PersistentVolumeClaimVolumeSource
         {
-          ClaimName = $"{entity.Metadata.Name}-data",
+          ClaimName = spec.Storage.Persistence?.ExistingClaimName ?? $"{entity.Metadata.Name}-data",
         },
       });
     }

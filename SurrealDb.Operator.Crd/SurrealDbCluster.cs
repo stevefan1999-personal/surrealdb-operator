@@ -149,6 +149,11 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
   public class PersistenceSpec
   {
     public bool Enabled { get; set; }
+
+    /// <summary>Name of an existing PVC to use. When set, the operator skips PVC creation
+    /// and mounts this claim directly. When null, the operator auto-creates "{cluster}-data".</summary>
+    public string? ExistingClaimName { get; set; }
+
     public string? StorageClassName { get; set; }
     public string Size { get; set; } = "10Gi";
     public List<string> AccessModes { get; set; } = ["ReadWriteOnce"];

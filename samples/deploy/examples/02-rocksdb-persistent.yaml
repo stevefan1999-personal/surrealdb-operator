@@ -1,5 +1,5 @@
 # SurrealDB with RocksDB backend and persistent storage.
-# Data survives pod restarts via PVC.
+# Data survives pod restarts via operator-managed PVC.
 # Requires a default StorageClass or explicit storageClassName.
 #
 # kubectl apply -f samples/deploy/examples/02-rocksdb-persistent.yaml
@@ -11,17 +11,6 @@ metadata:
 type: Opaque
 stringData:
   password: supersecret
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: rocksdb-cluster-data
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 10Gi
 ---
 apiVersion: surrealdb.io/v1alpha1
 kind: SurrealDbCluster
@@ -52,3 +41,6 @@ spec:
   service:
     type: ClusterIP
     port: 8000
+  updateStrategy:
+    type: Recreate
+  # PVC "{name}-data" is auto-created and managed by the operator.
