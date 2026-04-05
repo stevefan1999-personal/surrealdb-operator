@@ -278,15 +278,48 @@ spec:
 EOF
 ```
 
-### `spec.backup`
+### Backup System
+
+Backups are configured via three independent CRDs rather than `spec.backup` on the cluster:
+
+**`BackupDestination`** — defines a Restic or Rclone repository:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | boolean | `false` | Enable VolSync backups |
-| `schedule` | string | `0 */6 * * *` | Cron schedule for backups |
-| `repositorySecretRef.name` | string | — | Restic repository config secret |
-| `retain.*` | integer | — | Retention policy (hourly/daily/weekly/monthly/yearly) |
-| `pruneIntervalDays` | integer | `14` | Days between prune operations |
+| `spec.method` | string | `restic` | `restic` or `rclone` |
+| `spec.restic.repositorySecretRef.name` | string | — | Secret with `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`, and cloud credentials |
+| `spec.restic.passwordSecretRef.name` | string | — | Optional separate secret for `RESTIC_PASSWORD` |
+| `spec.restic.pruneIntervalDays` | integer | `14` | Days between `restic forget --prune` runs |
+| `spec.rclone.rcloneConfigSecretRef.name` | string | — | Secret containing `rclone.conf` |
+| `spec.rclone.destinationPath` | string | — | Rclone path (e.g. `s3:mybucket/backups`) |
+
+**`Backup`** — a single backup instance:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `spec.clusterRef.name` | string | Name of the `SurrealDbCluster` to back up |
+| `spec.destinationRef.name` | string | Name of the `BackupDestination` |
+| `spec.expiresAt` | datetime | When this backup expires (null = keep forever) |
+| `spec.retentionPolicy` | string | `soft` (GFS-managed) or `hard` (kept until `expiresAt`) |
+| `status.phase` | string | `Waiting` → `InProgress` → `Active` → `Expired` \| `Failed` |
+
+**`BackupSchedule`** — cron-based trigger with GFS retention:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `spec.clusterRef.name` | string | — | `SurrealDbCluster` to back up |
+| `spec.destinationRef.name` | string | — | Target `BackupDestination` |
+| `spec.schedule` | string | `0 2 * * *` | Cron expression (UTC) |
+| `spec.retain.last` | integer | — | Always keep last N backups |
+| `spec.retain.daily` | integer | — | Keep one per day for N days |
+| `spec.retain.weekly` | integer | — | Keep one per week for N weeks |
+| `spec.retain.monthly` | integer | — | Keep one per month for N months |
+| `spec.retain.yearly` | integer | — | Keep one per year for N years |
+| `spec.hardRetentionLimit` | integer | `50` | Absolute max total Backup CRs; triggers GC |
+
+See [`samples/deploy/examples/10-backup-destination-s3.yaml`](samples/deploy/examples/10-backup-destination-s3.yaml),
+[`11-backup-manual.yaml`](samples/deploy/examples/11-backup-manual.yaml), and
+[`12-backup-schedule-multi-tier.yaml`](samples/deploy/examples/12-backup-schedule-multi-tier.yaml) for complete examples.
 
 ## Development
 
