@@ -2,9 +2,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: surrealdbclusters.surrealdb.io
-  labels:
-    app.kubernetes.io/name: surrealdb-operator
-    app.kubernetes.io/component: crd
 spec:
   group: surrealdb.io
   names:
@@ -12,391 +9,2764 @@ spec:
     listKind: SurrealDbClusterList
     plural: surrealdbclusters
     singular: surrealdbcluster
-    shortNames:
-      - sdbc
   scope: Namespaced
   versions:
-    - name: v1alpha1
-      served: true
-      storage: true
-      subresources:
-        status: {}
-      additionalPrinterColumns:
-        - name: Phase
-          type: string
-          jsonPath: .status.phase
-        - name: Replicas
-          type: integer
-          jsonPath: .spec.surrealdb.replicas
-        - name: Backend
-          type: string
-          jsonPath: .spec.storage.backend
-        - name: Age
-          type: date
-          jsonPath: .metadata.creationTimestamp
-      schema:
-        openAPIV3Schema:
-          type: object
-          properties:
-            spec:
-              type: object
-              properties:
-
-                surrealdb:
-                  type: object
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          status:
+            properties:
+              phase:
+                enum:
+                - pending
+                - provisioning
+                - running
+                - scaling
+                - upgrading
+                - failed
+                - deleting
+                type: string
+              surrealdb:
+                properties:
+                  replicas:
+                    format: int32
+                    type: integer
+                  readyReplicas:
+                    format: int32
+                    type: integer
+                type: object
+              tikv:
+                nullable: true
+                properties:
+                  pdReady:
+                    type: boolean
+                  tikvReady:
+                    type: boolean
+                  pdReplicas:
+                    format: int32
+                    type: integer
+                  tikvReplicas:
+                    format: int32
+                    type: integer
+                type: object
+              backup:
+                nullable: true
+                properties:
+                  lastBackupTime:
+                    nullable: true
+                    type: string
+                  lastBackupStatus:
+                    nullable: true
+                    type: string
+                type: object
+              tls:
+                nullable: true
+                properties:
+                  ready:
+                    type: boolean
+                  notAfter:
+                    nullable: true
+                    type: string
+                  renewalTime:
+                    nullable: true
+                    type: string
+                type: object
+              conditions:
+                items:
                   properties:
-                    replicas:
-                      type: integer
-                      minimum: 1
-                      default: 1
-                    image:
-                      type: object
-                      properties:
-                        repository:
-                          type: string
-                          default: surrealdb/surrealdb
-                        tag:
-                          type: string
-                          default: v3.0.5
-                        pullPolicy:
-                          type: string
-                          enum: [Always, IfNotPresent, Never]
-                          default: IfNotPresent
-                    port:
-                      type: integer
-                      minimum: 1
-                      maximum: 65535
-                      default: 8000
-                    logLevel:
+                    lastTransitionTime:
+                      format: date-time
                       type: string
-                      enum: [none, full, error, warn, info, debug, trace]
-                      default: info
-                    auth:
-                      type: object
-                      properties:
-                        rootUsername:
-                          type: string
-                          default: root
-                        rootPasswordSecretRef:
-                          type: object
-                          required: [name, key]
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      type: string
+                    status:
+                      type: string
+                    type:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+            type: object
+          spec:
+            properties:
+              surrealdb:
+                properties:
+                  replicas:
+                    format: int32
+                    type: integer
+                  image:
+                    properties:
+                      repository:
+                        type: string
+                      tag:
+                        type: string
+                      pullPolicy:
+                        type: string
+                      fullImage:
+                        type: string
+                    type: object
+                  port:
+                    format: int32
+                    type: integer
+                  logLevel:
+                    type: string
+                  auth:
+                    nullable: true
+                    properties:
+                      rootUsername:
+                        type: string
+                      rootPasswordSecretRef:
+                        nullable: true
+                        properties:
+                          name:
+                            type: string
+                          key:
+                            type: string
+                        type: object
+                    type: object
+                  resources:
+                    nullable: true
+                    properties:
+                      claims:
+                        items:
                           properties:
                             name:
                               type: string
-                            key:
+                            request:
                               type: string
-                    resources:
-                      type: object
-                      properties:
-                        requests:
                           type: object
-                          properties:
-                            cpu:
-                              type: string
-                            memory:
-                              type: string
-                        limits:
-                          type: object
-                          properties:
-                            cpu:
-                              type: string
-                            memory:
-                              type: string
-
-                storage:
-                  type: object
-                  properties:
-                    backend:
-                      type: string
-                      enum: [memory, tikv, rocksdb]
-                      default: memory
-                    tikv:
-                      type: object
-                      description: TiKV backend settings (used when backend=tikv).
-                      properties:
-                        pdReplicas:
-                          type: integer
-                          minimum: 1
-                          default: 3
-                        tikvReplicas:
-                          type: integer
-                          minimum: 1
-                          default: 3
-                        pdStorage:
-                          type: object
-                          properties:
-                            storageClassName:
-                              type: string
-                            size:
-                              type: string
-                              default: 1Gi
-                        tikvStorage:
-                          type: object
-                          properties:
-                            storageClassName:
-                              type: string
-                            size:
-                              type: string
-                              default: 10Gi
-                    persistence:
-                      type: object
-                      description: Persistent volume settings for rocksdb backend.
-                      properties:
-                        enabled:
-                          type: boolean
-                          default: false
-                        storageClassName:
+                        type: array
+                      limits:
+                        additionalProperties:
                           type: string
-                        size:
+                        type: object
+                      requests:
+                        additionalProperties:
                           type: string
-                          default: 10Gi
-                        accessModes:
+                        type: object
+                    type: object
+                type: object
+              storage:
+                properties:
+                  backend:
+                    enum:
+                    - memory
+                    - tikv
+                    - rocksdb
+                    type: string
+                  tikv:
+                    nullable: true
+                    properties:
+                      version:
+                        type: string
+                      pdReplicas:
+                        format: int32
+                        type: integer
+                      tikvReplicas:
+                        format: int32
+                        type: integer
+                      pdStorage:
+                        properties:
+                          storageClassName:
+                            nullable: true
+                            type: string
+                          size:
+                            type: string
+                        type: object
+                      tikvStorage:
+                        properties:
+                          storageClassName:
+                            nullable: true
+                            type: string
+                          size:
+                            type: string
+                        type: object
+                    type: object
+                  persistence:
+                    nullable: true
+                    properties:
+                      enabled:
+                        type: boolean
+                      storageClassName:
+                        nullable: true
+                        type: string
+                      size:
+                        type: string
+                      accessModes:
+                        items:
+                          type: string
+                        type: array
+                    type: object
+                type: object
+              service:
+                properties:
+                  type:
+                    type: string
+                  port:
+                    format: int32
+                    type: integer
+                type: object
+              ingress:
+                properties:
+                  enabled:
+                    type: boolean
+                  className:
+                    nullable: true
+                    type: string
+                  hosts:
+                    items:
+                      properties:
+                        host:
+                          nullable: true
+                          type: string
+                        paths:
+                          items:
+                            properties:
+                              path:
+                                type: string
+                              pathType:
+                                type: string
+                            type: object
                           type: array
+                      type: object
+                    nullable: true
+                    type: array
+                  tls:
+                    items:
+                      properties:
+                        hosts:
                           items:
                             type: string
-                          default: [ReadWriteOnce]
-
-                service:
-                  type: object
-                  properties:
-                    type:
-                      type: string
-                      enum: [ClusterIP, NodePort, LoadBalancer]
-                      default: ClusterIP
-                    port:
-                      type: integer
-                      minimum: 1
-                      maximum: 65535
-                      default: 8000
-
-                ingress:
-                  type: object
-                  properties:
-                    enabled:
-                      type: boolean
-                      default: false
-                    className:
-                      type: string
-                    annotations:
-                      type: object
-                      x-kubernetes-preserve-unknown-fields: true
-                    hosts:
-                      type: array
-                      items:
-                        type: object
-                        required: [host]
-                        properties:
-                          host:
-                            type: string
-                          paths:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                path:
-                                  type: string
-                                pathType:
-                                  type: string
-                    tls:
-                      type: array
-                      items:
-                        type: object
-                        properties:
-                          secretName:
-                            type: string
-                          hosts:
-                            type: array
-                            items:
-                              type: string
-
-                tls:
-                  type: object
-                  description: TLS certificate configuration (cert-manager integration).
-                  properties:
-                    enabled:
-                      type: boolean
-                      default: false
-                      description: Enable TLS for the SurrealDB HTTP/WebSocket port.
-                    issuerRef:
-                      type: object
-                      description: cert-manager Issuer or ClusterIssuer. When set, operator creates a Certificate CR.
-                      required: [name]
-                      properties:
-                        name:
+                          type: array
+                        secretName:
                           type: string
-                          description: Name of the Issuer or ClusterIssuer.
-                        kind:
-                          type: string
-                          enum: [Issuer, ClusterIssuer]
-                          default: ClusterIssuer
-                          description: Kind of the issuer resource.
-                    secretName:
-                      type: string
-                      description: Pre-existing Secret name for BYO certificate mode (when issuerRef is absent).
-                    dnsNames:
-                      type: array
-                      description: DNS Subject Alternative Names for the Certificate CR.
-                      items:
-                        type: string
-
-                backup:
-                  type: object
-                  properties:
-                    enabled:
-                      type: boolean
-                      default: false
-                    schedule:
-                      type: string
-                      description: Cron expression for backup schedule.
-                      default: "0 */6 * * *"
-                    repositorySecretRef:
                       type: object
-                      required: [name]
-                      properties:
-                        name:
-                          type: string
-                    retain:
-                      type: object
-                      properties:
-                        hourly:
-                          type: integer
-                        daily:
-                          type: integer
-                        weekly:
-                          type: integer
-                        monthly:
-                          type: integer
-                        yearly:
-                          type: integer
-                    pruneIntervalDays:
-                      type: integer
-                      default: 14
-
-                nodeSelector:
-                  type: object
-                  x-kubernetes-preserve-unknown-fields: true
-                tolerations:
-                  type: array
-                  items:
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
-                affinity:
-                  type: object
-                  x-kubernetes-preserve-unknown-fields: true
-                podAnnotations:
-                  type: object
-                  x-kubernetes-preserve-unknown-fields: true
-                podSecurityContext:
-                  type: object
-                  x-kubernetes-preserve-unknown-fields: true
-                securityContext:
-                  type: object
-                  x-kubernetes-preserve-unknown-fields: true
-
-                extraEnv:
-                  type: array
-                  items:
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
-                extraVolumes:
-                  type: array
-                  items:
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
-                extraVolumeMounts:
-                  type: array
-                  items:
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
-                initContainers:
-                  type: array
-                  items:
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
-                extraContainers:
-                  type: array
-                  items:
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
-
-                serviceAccount:
-                  type: object
-                  properties:
-                    create:
-                      type: boolean
-                      default: true
-                    name:
-                      type: string
-                    annotations:
-                      type: object
-                      x-kubernetes-preserve-unknown-fields: true
-
-                updateStrategy:
-                  type: object
-                  properties:
-                    type:
-                      type: string
-                      enum: [RollingUpdate, Recreate]
-                      default: RollingUpdate
-
-            status:
-              type: object
-              properties:
-                phase:
-                  type: string
-                  enum: [pending, provisioning, running, scaling, upgrading, failed, deleting]
-                  description: "Aggregate cluster phase: pending | provisioning | running | scaling | upgrading | failed | deleting"
-                surrealdb:
-                  type: object
-                  properties:
-                    replicas:
-                      type: integer
-                    readyReplicas:
-                      type: integer
-                tikv:
-                  type: object
-                  properties:
-                    pdReady:
-                      type: boolean
-                    tikvReady:
-                      type: boolean
-                    pdReplicas:
-                      type: integer
-                    tikvReplicas:
-                      type: integer
-                backup:
-                  type: object
-                  properties:
-                    lastBackupTime:
-                      type: string
-                      format: date-time
-                    lastBackupStatus:
-                      type: string
-                tls:
-                  type: object
-                  properties:
-                    ready:
-                      type: boolean
-                    notAfter:
-                      type: string
-                      format: date-time
-                    renewalTime:
-                      type: string
-                      format: date-time
-                conditions:
-                  type: array
-                  items:
-                    type: object
-                    required: [type, status]
+                    nullable: true
+                    type: array
+                type: object
+              tls:
+                nullable: true
+                properties:
+                  enabled:
+                    type: boolean
+                  issuerRef:
+                    nullable: true
                     properties:
+                      name:
+                        type: string
+                      kind:
+                        type: string
+                    type: object
+                  secretName:
+                    nullable: true
+                    type: string
+                  dnsNames:
+                    items:
+                      type: string
+                    nullable: true
+                    type: array
+                type: object
+              backup:
+                nullable: true
+                properties:
+                  enabled:
+                    type: boolean
+                  schedule:
+                    type: string
+                  repositorySecretRef:
+                    nullable: true
+                    properties:
+                      name:
+                        type: string
+                      key:
+                        type: string
+                    type: object
+                  retain:
+                    properties:
+                      hourly:
+                        format: int32
+                        type: integer
+                      daily:
+                        format: int32
+                        type: integer
+                      weekly:
+                        format: int32
+                        type: integer
+                      monthly:
+                        format: int32
+                        type: integer
+                      yearly:
+                        format: int32
+                        type: integer
+                    type: object
+                  pruneIntervalDays:
+                    format: int32
+                    type: integer
+                type: object
+              nodeSelector:
+                additionalProperties:
+                  type: string
+                nullable: true
+                type: object
+              tolerations:
+                items:
+                  properties:
+                    effect:
+                      type: string
+                    key:
+                      type: string
+                    operator:
+                      type: string
+                    tolerationSeconds:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    value:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+              affinity:
+                nullable: true
+                properties:
+                  nodeAffinity:
+                    properties:
+                      preferredDuringSchedulingIgnoredDuringExecution:
+                        items:
+                          properties:
+                            preference:
+                              properties:
+                                matchExpressions:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                                matchFields:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                              type: object
+                            weight:
+                              format: int32
+                              type: integer
+                          type: object
+                        type: array
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        properties:
+                          nodeSelectorTerms:
+                            items:
+                              properties:
+                                matchExpressions:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                                matchFields:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                              type: object
+                            type: array
+                        type: object
+                    type: object
+                  podAffinity:
+                    properties:
+                      preferredDuringSchedulingIgnoredDuringExecution:
+                        items:
+                          properties:
+                            podAffinityTerm:
+                              properties:
+                                labelSelector:
+                                  properties:
+                                    matchExpressions:
+                                      items:
+                                        properties:
+                                          key:
+                                            type: string
+                                          operator:
+                                            type: string
+                                          values:
+                                            items:
+                                              type: string
+                                            type: array
+                                        type: object
+                                      type: array
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                  type: object
+                                matchLabelKeys:
+                                  items:
+                                    type: string
+                                  type: array
+                                mismatchLabelKeys:
+                                  items:
+                                    type: string
+                                  type: array
+                                namespaceSelector:
+                                  properties:
+                                    matchExpressions:
+                                      items:
+                                        properties:
+                                          key:
+                                            type: string
+                                          operator:
+                                            type: string
+                                          values:
+                                            items:
+                                              type: string
+                                            type: array
+                                        type: object
+                                      type: array
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                  type: object
+                                namespaces:
+                                  items:
+                                    type: string
+                                  type: array
+                                topologyKey:
+                                  type: string
+                              type: object
+                            weight:
+                              format: int32
+                              type: integer
+                          type: object
+                        type: array
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        items:
+                          properties:
+                            labelSelector:
+                              properties:
+                                matchExpressions:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  type: object
+                              type: object
+                            matchLabelKeys:
+                              items:
+                                type: string
+                              type: array
+                            mismatchLabelKeys:
+                              items:
+                                type: string
+                              type: array
+                            namespaceSelector:
+                              properties:
+                                matchExpressions:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  type: object
+                              type: object
+                            namespaces:
+                              items:
+                                type: string
+                              type: array
+                            topologyKey:
+                              type: string
+                          type: object
+                        type: array
+                    type: object
+                  podAntiAffinity:
+                    properties:
+                      preferredDuringSchedulingIgnoredDuringExecution:
+                        items:
+                          properties:
+                            podAffinityTerm:
+                              properties:
+                                labelSelector:
+                                  properties:
+                                    matchExpressions:
+                                      items:
+                                        properties:
+                                          key:
+                                            type: string
+                                          operator:
+                                            type: string
+                                          values:
+                                            items:
+                                              type: string
+                                            type: array
+                                        type: object
+                                      type: array
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                  type: object
+                                matchLabelKeys:
+                                  items:
+                                    type: string
+                                  type: array
+                                mismatchLabelKeys:
+                                  items:
+                                    type: string
+                                  type: array
+                                namespaceSelector:
+                                  properties:
+                                    matchExpressions:
+                                      items:
+                                        properties:
+                                          key:
+                                            type: string
+                                          operator:
+                                            type: string
+                                          values:
+                                            items:
+                                              type: string
+                                            type: array
+                                        type: object
+                                      type: array
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                  type: object
+                                namespaces:
+                                  items:
+                                    type: string
+                                  type: array
+                                topologyKey:
+                                  type: string
+                              type: object
+                            weight:
+                              format: int32
+                              type: integer
+                          type: object
+                        type: array
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        items:
+                          properties:
+                            labelSelector:
+                              properties:
+                                matchExpressions:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  type: object
+                              type: object
+                            matchLabelKeys:
+                              items:
+                                type: string
+                              type: array
+                            mismatchLabelKeys:
+                              items:
+                                type: string
+                              type: array
+                            namespaceSelector:
+                              properties:
+                                matchExpressions:
+                                  items:
+                                    properties:
+                                      key:
+                                        type: string
+                                      operator:
+                                        type: string
+                                      values:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
+                                  type: array
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  type: object
+                              type: object
+                            namespaces:
+                              items:
+                                type: string
+                              type: array
+                            topologyKey:
+                              type: string
+                          type: object
+                        type: array
+                    type: object
+                type: object
+              podAnnotations:
+                additionalProperties:
+                  type: string
+                nullable: true
+                type: object
+              podSecurityContext:
+                nullable: true
+                properties:
+                  appArmorProfile:
+                    properties:
+                      localhostProfile:
+                        type: string
                       type:
                         type: string
-                      status:
+                    type: object
+                  fsGroup:
+                    format: int64
+                    nullable: true
+                    type: integer
+                  fsGroupChangePolicy:
+                    type: string
+                  runAsGroup:
+                    format: int64
+                    nullable: true
+                    type: integer
+                  runAsNonRoot:
+                    nullable: true
+                    type: boolean
+                  runAsUser:
+                    format: int64
+                    nullable: true
+                    type: integer
+                  seLinuxChangePolicy:
+                    type: string
+                  seLinuxOptions:
+                    properties:
+                      level:
                         type: string
-                      reason:
+                      role:
                         type: string
-                      message:
+                      type:
                         type: string
-                      lastTransitionTime:
+                      user:
                         type: string
-                        format: date-time
+                    type: object
+                  seccompProfile:
+                    properties:
+                      localhostProfile:
+                        type: string
+                      type:
+                        type: string
+                    type: object
+                  supplementalGroups:
+                    items:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    nullable: true
+                    type: array
+                  supplementalGroupsPolicy:
+                    type: string
+                  sysctls:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                        value:
+                          type: string
+                      type: object
+                    type: array
+                  windowsOptions:
+                    properties:
+                      gmsaCredentialSpec:
+                        type: string
+                      gmsaCredentialSpecName:
+                        type: string
+                      hostProcess:
+                        nullable: true
+                        type: boolean
+                      runAsUserName:
+                        type: string
+                    type: object
+                type: object
+              securityContext:
+                nullable: true
+                properties:
+                  allowPrivilegeEscalation:
+                    nullable: true
+                    type: boolean
+                  appArmorProfile:
+                    properties:
+                      localhostProfile:
+                        type: string
+                      type:
+                        type: string
+                    type: object
+                  capabilities:
+                    properties:
+                      add:
+                        items:
+                          type: string
+                        type: array
+                      drop:
+                        items:
+                          type: string
+                        type: array
+                    type: object
+                  privileged:
+                    nullable: true
+                    type: boolean
+                  procMount:
+                    type: string
+                  readOnlyRootFilesystem:
+                    nullable: true
+                    type: boolean
+                  runAsGroup:
+                    format: int64
+                    nullable: true
+                    type: integer
+                  runAsNonRoot:
+                    nullable: true
+                    type: boolean
+                  runAsUser:
+                    format: int64
+                    nullable: true
+                    type: integer
+                  seLinuxOptions:
+                    properties:
+                      level:
+                        type: string
+                      role:
+                        type: string
+                      type:
+                        type: string
+                      user:
+                        type: string
+                    type: object
+                  seccompProfile:
+                    properties:
+                      localhostProfile:
+                        type: string
+                      type:
+                        type: string
+                    type: object
+                  windowsOptions:
+                    properties:
+                      gmsaCredentialSpec:
+                        type: string
+                      gmsaCredentialSpecName:
+                        type: string
+                      hostProcess:
+                        nullable: true
+                        type: boolean
+                      runAsUserName:
+                        type: string
+                    type: object
+                type: object
+              extraEnv:
+                items:
+                  properties:
+                    name:
+                      type: string
+                    value:
+                      type: string
+                    valueFrom:
+                      properties:
+                        configMapKeyRef:
+                          properties:
+                            key:
+                              type: string
+                            name:
+                              type: string
+                            optional:
+                              nullable: true
+                              type: boolean
+                          type: object
+                        fieldRef:
+                          properties:
+                            apiVersion:
+                              type: string
+                            fieldPath:
+                              type: string
+                          type: object
+                        fileKeyRef:
+                          properties:
+                            key:
+                              type: string
+                            optional:
+                              nullable: true
+                              type: boolean
+                            path:
+                              type: string
+                            volumeName:
+                              type: string
+                          type: object
+                        resourceFieldRef:
+                          properties:
+                            containerName:
+                              type: string
+                            divisor:
+                              type: string
+                            resource:
+                              type: string
+                          type: object
+                        secretKeyRef:
+                          properties:
+                            key:
+                              type: string
+                            name:
+                              type: string
+                            optional:
+                              nullable: true
+                              type: boolean
+                          type: object
+                      type: object
+                  type: object
+                nullable: true
+                type: array
+              extraVolumes:
+                items:
+                  properties:
+                    awsElasticBlockStore:
+                      properties:
+                        fsType:
+                          type: string
+                        partition:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        volumeID:
+                          type: string
+                      type: object
+                    azureDisk:
+                      properties:
+                        cachingMode:
+                          type: string
+                        diskName:
+                          type: string
+                        diskURI:
+                          type: string
+                        fsType:
+                          type: string
+                        kind:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                      type: object
+                    azureFile:
+                      properties:
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretName:
+                          type: string
+                        shareName:
+                          type: string
+                      type: object
+                    cephfs:
+                      properties:
+                        monitors:
+                          items:
+                            type: string
+                          type: array
+                        path:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretFile:
+                          type: string
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        user:
+                          type: string
+                      type: object
+                    cinder:
+                      properties:
+                        fsType:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        volumeID:
+                          type: string
+                      type: object
+                    configMap:
+                      properties:
+                        defaultMode:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        items:
+                          items:
+                            properties:
+                              key:
+                                type: string
+                              mode:
+                                format: int32
+                                nullable: true
+                                type: integer
+                              path:
+                                type: string
+                            type: object
+                          type: array
+                        name:
+                          type: string
+                        optional:
+                          nullable: true
+                          type: boolean
+                      type: object
+                    csi:
+                      properties:
+                        driver:
+                          type: string
+                        fsType:
+                          type: string
+                        nodePublishSecretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        volumeAttributes:
+                          additionalProperties:
+                            type: string
+                          type: object
+                      type: object
+                    downwardAPI:
+                      properties:
+                        defaultMode:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        items:
+                          items:
+                            properties:
+                              fieldRef:
+                                properties:
+                                  apiVersion:
+                                    type: string
+                                  fieldPath:
+                                    type: string
+                                type: object
+                              mode:
+                                format: int32
+                                nullable: true
+                                type: integer
+                              path:
+                                type: string
+                              resourceFieldRef:
+                                properties:
+                                  containerName:
+                                    type: string
+                                  divisor:
+                                    type: string
+                                  resource:
+                                    type: string
+                                type: object
+                            type: object
+                          type: array
+                      type: object
+                    emptyDir:
+                      properties:
+                        medium:
+                          type: string
+                        sizeLimit:
+                          type: string
+                      type: object
+                    ephemeral:
+                      properties:
+                        volumeClaimTemplate:
+                          properties:
+                            metadata:
+                              type: object
+                            spec:
+                              properties:
+                                accessModes:
+                                  items:
+                                    type: string
+                                  type: array
+                                dataSource:
+                                  properties:
+                                    apiGroup:
+                                      type: string
+                                    kind:
+                                      type: string
+                                    name:
+                                      type: string
+                                  type: object
+                                dataSourceRef:
+                                  properties:
+                                    apiGroup:
+                                      type: string
+                                    kind:
+                                      type: string
+                                    name:
+                                      type: string
+                                    namespace:
+                                      type: string
+                                  type: object
+                                resources:
+                                  properties:
+                                    limits:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                    requests:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                  type: object
+                                selector:
+                                  properties:
+                                    matchExpressions:
+                                      items:
+                                        properties:
+                                          key:
+                                            type: string
+                                          operator:
+                                            type: string
+                                          values:
+                                            items:
+                                              type: string
+                                            type: array
+                                        type: object
+                                      type: array
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      type: object
+                                  type: object
+                                storageClassName:
+                                  type: string
+                                volumeAttributesClassName:
+                                  type: string
+                                volumeMode:
+                                  type: string
+                                volumeName:
+                                  type: string
+                              type: object
+                          type: object
+                      type: object
+                    fc:
+                      properties:
+                        fsType:
+                          type: string
+                        lun:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        targetWWNs:
+                          items:
+                            type: string
+                          type: array
+                        wwids:
+                          items:
+                            type: string
+                          type: array
+                      type: object
+                    flexVolume:
+                      properties:
+                        driver:
+                          type: string
+                        fsType:
+                          type: string
+                        options:
+                          additionalProperties:
+                            type: string
+                          type: object
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                      type: object
+                    flocker:
+                      properties:
+                        datasetName:
+                          type: string
+                        datasetUUID:
+                          type: string
+                      type: object
+                    gcePersistentDisk:
+                      properties:
+                        fsType:
+                          type: string
+                        partition:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        pdName:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                      type: object
+                    gitRepo:
+                      properties:
+                        directory:
+                          type: string
+                        repository:
+                          type: string
+                        revision:
+                          type: string
+                      type: object
+                    glusterfs:
+                      properties:
+                        endpoints:
+                          type: string
+                        path:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                      type: object
+                    hostPath:
+                      properties:
+                        path:
+                          type: string
+                        type:
+                          type: string
+                      type: object
+                    image:
+                      properties:
+                        pullPolicy:
+                          type: string
+                        reference:
+                          type: string
+                      type: object
+                    iscsi:
+                      properties:
+                        chapAuthDiscovery:
+                          nullable: true
+                          type: boolean
+                        chapAuthSession:
+                          nullable: true
+                          type: boolean
+                        fsType:
+                          type: string
+                        initiatorName:
+                          type: string
+                        iqn:
+                          type: string
+                        iscsiInterface:
+                          type: string
+                        lun:
+                          format: int32
+                          type: integer
+                        portals:
+                          items:
+                            type: string
+                          type: array
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        targetPortal:
+                          type: string
+                      type: object
+                    name:
+                      type: string
+                    nfs:
+                      properties:
+                        path:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        server:
+                          type: string
+                      type: object
+                    persistentVolumeClaim:
+                      properties:
+                        claimName:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                      type: object
+                    photonPersistentDisk:
+                      properties:
+                        fsType:
+                          type: string
+                        pdID:
+                          type: string
+                      type: object
+                    portworxVolume:
+                      properties:
+                        fsType:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        volumeID:
+                          type: string
+                      type: object
+                    projected:
+                      properties:
+                        defaultMode:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        sources:
+                          items:
+                            properties:
+                              clusterTrustBundle:
+                                properties:
+                                  labelSelector:
+                                    properties:
+                                      matchExpressions:
+                                        items:
+                                          properties:
+                                            key:
+                                              type: string
+                                            operator:
+                                              type: string
+                                            values:
+                                              items:
+                                                type: string
+                                              type: array
+                                          type: object
+                                        type: array
+                                      matchLabels:
+                                        additionalProperties:
+                                          type: string
+                                        type: object
+                                    type: object
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                  path:
+                                    type: string
+                                  signerName:
+                                    type: string
+                                type: object
+                              configMap:
+                                properties:
+                                  items:
+                                    items:
+                                      properties:
+                                        key:
+                                          type: string
+                                        mode:
+                                          format: int32
+                                          nullable: true
+                                          type: integer
+                                        path:
+                                          type: string
+                                      type: object
+                                    type: array
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                type: object
+                              downwardAPI:
+                                properties:
+                                  items:
+                                    items:
+                                      properties:
+                                        fieldRef:
+                                          properties:
+                                            apiVersion:
+                                              type: string
+                                            fieldPath:
+                                              type: string
+                                          type: object
+                                        mode:
+                                          format: int32
+                                          nullable: true
+                                          type: integer
+                                        path:
+                                          type: string
+                                        resourceFieldRef:
+                                          properties:
+                                            containerName:
+                                              type: string
+                                            divisor:
+                                              type: string
+                                            resource:
+                                              type: string
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                              podCertificate:
+                                properties:
+                                  certificateChainPath:
+                                    type: string
+                                  credentialBundlePath:
+                                    type: string
+                                  keyPath:
+                                    type: string
+                                  keyType:
+                                    type: string
+                                  maxExpirationSeconds:
+                                    format: int32
+                                    nullable: true
+                                    type: integer
+                                  signerName:
+                                    type: string
+                                  userAnnotations:
+                                    additionalProperties:
+                                      type: string
+                                    type: object
+                                type: object
+                              secret:
+                                properties:
+                                  items:
+                                    items:
+                                      properties:
+                                        key:
+                                          type: string
+                                        mode:
+                                          format: int32
+                                          nullable: true
+                                          type: integer
+                                        path:
+                                          type: string
+                                      type: object
+                                    type: array
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                type: object
+                              serviceAccountToken:
+                                properties:
+                                  audience:
+                                    type: string
+                                  expirationSeconds:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                  path:
+                                    type: string
+                                type: object
+                            type: object
+                          type: array
+                      type: object
+                    quobyte:
+                      properties:
+                        group:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        registry:
+                          type: string
+                        tenant:
+                          type: string
+                        user:
+                          type: string
+                        volume:
+                          type: string
+                      type: object
+                    rbd:
+                      properties:
+                        fsType:
+                          type: string
+                        image:
+                          type: string
+                        keyring:
+                          type: string
+                        monitors:
+                          items:
+                            type: string
+                          type: array
+                        pool:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        user:
+                          type: string
+                      type: object
+                    scaleIO:
+                      properties:
+                        fsType:
+                          type: string
+                        gateway:
+                          type: string
+                        protectionDomain:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        sslEnabled:
+                          nullable: true
+                          type: boolean
+                        storageMode:
+                          type: string
+                        storagePool:
+                          type: string
+                        system:
+                          type: string
+                        volumeName:
+                          type: string
+                      type: object
+                    secret:
+                      properties:
+                        defaultMode:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        items:
+                          items:
+                            properties:
+                              key:
+                                type: string
+                              mode:
+                                format: int32
+                                nullable: true
+                                type: integer
+                              path:
+                                type: string
+                            type: object
+                          type: array
+                        optional:
+                          nullable: true
+                          type: boolean
+                        secretName:
+                          type: string
+                      type: object
+                    storageos:
+                      properties:
+                        fsType:
+                          type: string
+                        readOnly:
+                          nullable: true
+                          type: boolean
+                        secretRef:
+                          properties:
+                            name:
+                              type: string
+                          type: object
+                        volumeName:
+                          type: string
+                        volumeNamespace:
+                          type: string
+                      type: object
+                    vsphereVolume:
+                      properties:
+                        fsType:
+                          type: string
+                        storagePolicyID:
+                          type: string
+                        storagePolicyName:
+                          type: string
+                        volumePath:
+                          type: string
+                      type: object
+                  type: object
+                nullable: true
+                type: array
+              extraVolumeMounts:
+                items:
+                  properties:
+                    mountPath:
+                      type: string
+                    mountPropagation:
+                      type: string
+                    name:
+                      type: string
+                    readOnly:
+                      nullable: true
+                      type: boolean
+                    recursiveReadOnly:
+                      type: string
+                    subPath:
+                      type: string
+                    subPathExpr:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+              initContainers:
+                items:
+                  properties:
+                    args:
+                      items:
+                        type: string
+                      type: array
+                    command:
+                      items:
+                        type: string
+                      type: array
+                    env:
+                      items:
+                        properties:
+                          name:
+                            type: string
+                          value:
+                            type: string
+                          valueFrom:
+                            properties:
+                              configMapKeyRef:
+                                properties:
+                                  key:
+                                    type: string
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                type: object
+                              fieldRef:
+                                properties:
+                                  apiVersion:
+                                    type: string
+                                  fieldPath:
+                                    type: string
+                                type: object
+                              fileKeyRef:
+                                properties:
+                                  key:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                  path:
+                                    type: string
+                                  volumeName:
+                                    type: string
+                                type: object
+                              resourceFieldRef:
+                                properties:
+                                  containerName:
+                                    type: string
+                                  divisor:
+                                    type: string
+                                  resource:
+                                    type: string
+                                type: object
+                              secretKeyRef:
+                                properties:
+                                  key:
+                                    type: string
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                type: object
+                            type: object
+                        type: object
+                      type: array
+                    envFrom:
+                      items:
+                        properties:
+                          configMapRef:
+                            properties:
+                              name:
+                                type: string
+                              optional:
+                                nullable: true
+                                type: boolean
+                            type: object
+                          prefix:
+                            type: string
+                          secretRef:
+                            properties:
+                              name:
+                                type: string
+                              optional:
+                                nullable: true
+                                type: boolean
+                            type: object
+                        type: object
+                      type: array
+                    image:
+                      type: string
+                    imagePullPolicy:
+                      type: string
+                    lifecycle:
+                      properties:
+                        postStart:
+                          properties:
+                            exec:
+                              properties:
+                                command:
+                                  items:
+                                    type: string
+                                  type: array
+                              type: object
+                            httpGet:
+                              properties:
+                                host:
+                                  type: string
+                                httpHeaders:
+                                  items:
+                                    properties:
+                                      name:
+                                        type: string
+                                      value:
+                                        type: string
+                                    type: object
+                                  type: array
+                                path:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                                scheme:
+                                  type: string
+                              type: object
+                            sleep:
+                              properties:
+                                seconds:
+                                  format: int64
+                                  type: integer
+                              type: object
+                            tcpSocket:
+                              properties:
+                                host:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                              type: object
+                          type: object
+                        preStop:
+                          properties:
+                            exec:
+                              properties:
+                                command:
+                                  items:
+                                    type: string
+                                  type: array
+                              type: object
+                            httpGet:
+                              properties:
+                                host:
+                                  type: string
+                                httpHeaders:
+                                  items:
+                                    properties:
+                                      name:
+                                        type: string
+                                      value:
+                                        type: string
+                                    type: object
+                                  type: array
+                                path:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                                scheme:
+                                  type: string
+                              type: object
+                            sleep:
+                              properties:
+                                seconds:
+                                  format: int64
+                                  type: integer
+                              type: object
+                            tcpSocket:
+                              properties:
+                                host:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                              type: object
+                          type: object
+                        stopSignal:
+                          type: string
+                      type: object
+                    livenessProbe:
+                      properties:
+                        exec:
+                          properties:
+                            command:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        failureThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        grpc:
+                          properties:
+                            port:
+                              format: int32
+                              type: integer
+                            service:
+                              type: string
+                          type: object
+                        httpGet:
+                          properties:
+                            host:
+                              type: string
+                            httpHeaders:
+                              items:
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                type: object
+                              type: array
+                            path:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                            scheme:
+                              type: string
+                          type: object
+                        initialDelaySeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        periodSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        successThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        tcpSocket:
+                          properties:
+                            host:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                          type: object
+                        terminationGracePeriodSeconds:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        timeoutSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                      type: object
+                    name:
+                      type: string
+                    ports:
+                      items:
+                        properties:
+                          containerPort:
+                            format: int32
+                            type: integer
+                          hostIP:
+                            type: string
+                          hostPort:
+                            format: int32
+                            nullable: true
+                            type: integer
+                          name:
+                            type: string
+                          protocol:
+                            type: string
+                        type: object
+                      type: array
+                    readinessProbe:
+                      properties:
+                        exec:
+                          properties:
+                            command:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        failureThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        grpc:
+                          properties:
+                            port:
+                              format: int32
+                              type: integer
+                            service:
+                              type: string
+                          type: object
+                        httpGet:
+                          properties:
+                            host:
+                              type: string
+                            httpHeaders:
+                              items:
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                type: object
+                              type: array
+                            path:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                            scheme:
+                              type: string
+                          type: object
+                        initialDelaySeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        periodSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        successThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        tcpSocket:
+                          properties:
+                            host:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                          type: object
+                        terminationGracePeriodSeconds:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        timeoutSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                      type: object
+                    resizePolicy:
+                      items:
+                        properties:
+                          resourceName:
+                            type: string
+                          restartPolicy:
+                            type: string
+                        type: object
+                      type: array
+                    resources:
+                      properties:
+                        claims:
+                          items:
+                            properties:
+                              name:
+                                type: string
+                              request:
+                                type: string
+                            type: object
+                          type: array
+                        limits:
+                          additionalProperties:
+                            type: string
+                          type: object
+                        requests:
+                          additionalProperties:
+                            type: string
+                          type: object
+                      type: object
+                    restartPolicy:
+                      type: string
+                    restartPolicyRules:
+                      items:
+                        properties:
+                          action:
+                            type: string
+                          exitCodes:
+                            properties:
+                              operator:
+                                type: string
+                              values:
+                                items:
+                                  format: int32
+                                  nullable: true
+                                  type: integer
+                                nullable: true
+                                type: array
+                            type: object
+                        type: object
+                      type: array
+                    securityContext:
+                      properties:
+                        allowPrivilegeEscalation:
+                          nullable: true
+                          type: boolean
+                        appArmorProfile:
+                          properties:
+                            localhostProfile:
+                              type: string
+                            type:
+                              type: string
+                          type: object
+                        capabilities:
+                          properties:
+                            add:
+                              items:
+                                type: string
+                              type: array
+                            drop:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        privileged:
+                          nullable: true
+                          type: boolean
+                        procMount:
+                          type: string
+                        readOnlyRootFilesystem:
+                          nullable: true
+                          type: boolean
+                        runAsGroup:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        runAsNonRoot:
+                          nullable: true
+                          type: boolean
+                        runAsUser:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        seLinuxOptions:
+                          properties:
+                            level:
+                              type: string
+                            role:
+                              type: string
+                            type:
+                              type: string
+                            user:
+                              type: string
+                          type: object
+                        seccompProfile:
+                          properties:
+                            localhostProfile:
+                              type: string
+                            type:
+                              type: string
+                          type: object
+                        windowsOptions:
+                          properties:
+                            gmsaCredentialSpec:
+                              type: string
+                            gmsaCredentialSpecName:
+                              type: string
+                            hostProcess:
+                              nullable: true
+                              type: boolean
+                            runAsUserName:
+                              type: string
+                          type: object
+                      type: object
+                    startupProbe:
+                      properties:
+                        exec:
+                          properties:
+                            command:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        failureThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        grpc:
+                          properties:
+                            port:
+                              format: int32
+                              type: integer
+                            service:
+                              type: string
+                          type: object
+                        httpGet:
+                          properties:
+                            host:
+                              type: string
+                            httpHeaders:
+                              items:
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                type: object
+                              type: array
+                            path:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                            scheme:
+                              type: string
+                          type: object
+                        initialDelaySeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        periodSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        successThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        tcpSocket:
+                          properties:
+                            host:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                          type: object
+                        terminationGracePeriodSeconds:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        timeoutSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                      type: object
+                    stdin:
+                      nullable: true
+                      type: boolean
+                    stdinOnce:
+                      nullable: true
+                      type: boolean
+                    terminationMessagePath:
+                      type: string
+                    terminationMessagePolicy:
+                      type: string
+                    tty:
+                      nullable: true
+                      type: boolean
+                    volumeDevices:
+                      items:
+                        properties:
+                          devicePath:
+                            type: string
+                          name:
+                            type: string
+                        type: object
+                      type: array
+                    volumeMounts:
+                      items:
+                        properties:
+                          mountPath:
+                            type: string
+                          mountPropagation:
+                            type: string
+                          name:
+                            type: string
+                          readOnly:
+                            nullable: true
+                            type: boolean
+                          recursiveReadOnly:
+                            type: string
+                          subPath:
+                            type: string
+                          subPathExpr:
+                            type: string
+                        type: object
+                      type: array
+                    workingDir:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+              extraContainers:
+                items:
+                  properties:
+                    args:
+                      items:
+                        type: string
+                      type: array
+                    command:
+                      items:
+                        type: string
+                      type: array
+                    env:
+                      items:
+                        properties:
+                          name:
+                            type: string
+                          value:
+                            type: string
+                          valueFrom:
+                            properties:
+                              configMapKeyRef:
+                                properties:
+                                  key:
+                                    type: string
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                type: object
+                              fieldRef:
+                                properties:
+                                  apiVersion:
+                                    type: string
+                                  fieldPath:
+                                    type: string
+                                type: object
+                              fileKeyRef:
+                                properties:
+                                  key:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                  path:
+                                    type: string
+                                  volumeName:
+                                    type: string
+                                type: object
+                              resourceFieldRef:
+                                properties:
+                                  containerName:
+                                    type: string
+                                  divisor:
+                                    type: string
+                                  resource:
+                                    type: string
+                                type: object
+                              secretKeyRef:
+                                properties:
+                                  key:
+                                    type: string
+                                  name:
+                                    type: string
+                                  optional:
+                                    nullable: true
+                                    type: boolean
+                                type: object
+                            type: object
+                        type: object
+                      type: array
+                    envFrom:
+                      items:
+                        properties:
+                          configMapRef:
+                            properties:
+                              name:
+                                type: string
+                              optional:
+                                nullable: true
+                                type: boolean
+                            type: object
+                          prefix:
+                            type: string
+                          secretRef:
+                            properties:
+                              name:
+                                type: string
+                              optional:
+                                nullable: true
+                                type: boolean
+                            type: object
+                        type: object
+                      type: array
+                    image:
+                      type: string
+                    imagePullPolicy:
+                      type: string
+                    lifecycle:
+                      properties:
+                        postStart:
+                          properties:
+                            exec:
+                              properties:
+                                command:
+                                  items:
+                                    type: string
+                                  type: array
+                              type: object
+                            httpGet:
+                              properties:
+                                host:
+                                  type: string
+                                httpHeaders:
+                                  items:
+                                    properties:
+                                      name:
+                                        type: string
+                                      value:
+                                        type: string
+                                    type: object
+                                  type: array
+                                path:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                                scheme:
+                                  type: string
+                              type: object
+                            sleep:
+                              properties:
+                                seconds:
+                                  format: int64
+                                  type: integer
+                              type: object
+                            tcpSocket:
+                              properties:
+                                host:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                              type: object
+                          type: object
+                        preStop:
+                          properties:
+                            exec:
+                              properties:
+                                command:
+                                  items:
+                                    type: string
+                                  type: array
+                              type: object
+                            httpGet:
+                              properties:
+                                host:
+                                  type: string
+                                httpHeaders:
+                                  items:
+                                    properties:
+                                      name:
+                                        type: string
+                                      value:
+                                        type: string
+                                    type: object
+                                  type: array
+                                path:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                                scheme:
+                                  type: string
+                              type: object
+                            sleep:
+                              properties:
+                                seconds:
+                                  format: int64
+                                  type: integer
+                              type: object
+                            tcpSocket:
+                              properties:
+                                host:
+                                  type: string
+                                port:
+                                  x-kubernetes-int-or-string: true
+                              type: object
+                          type: object
+                        stopSignal:
+                          type: string
+                      type: object
+                    livenessProbe:
+                      properties:
+                        exec:
+                          properties:
+                            command:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        failureThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        grpc:
+                          properties:
+                            port:
+                              format: int32
+                              type: integer
+                            service:
+                              type: string
+                          type: object
+                        httpGet:
+                          properties:
+                            host:
+                              type: string
+                            httpHeaders:
+                              items:
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                type: object
+                              type: array
+                            path:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                            scheme:
+                              type: string
+                          type: object
+                        initialDelaySeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        periodSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        successThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        tcpSocket:
+                          properties:
+                            host:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                          type: object
+                        terminationGracePeriodSeconds:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        timeoutSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                      type: object
+                    name:
+                      type: string
+                    ports:
+                      items:
+                        properties:
+                          containerPort:
+                            format: int32
+                            type: integer
+                          hostIP:
+                            type: string
+                          hostPort:
+                            format: int32
+                            nullable: true
+                            type: integer
+                          name:
+                            type: string
+                          protocol:
+                            type: string
+                        type: object
+                      type: array
+                    readinessProbe:
+                      properties:
+                        exec:
+                          properties:
+                            command:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        failureThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        grpc:
+                          properties:
+                            port:
+                              format: int32
+                              type: integer
+                            service:
+                              type: string
+                          type: object
+                        httpGet:
+                          properties:
+                            host:
+                              type: string
+                            httpHeaders:
+                              items:
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                type: object
+                              type: array
+                            path:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                            scheme:
+                              type: string
+                          type: object
+                        initialDelaySeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        periodSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        successThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        tcpSocket:
+                          properties:
+                            host:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                          type: object
+                        terminationGracePeriodSeconds:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        timeoutSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                      type: object
+                    resizePolicy:
+                      items:
+                        properties:
+                          resourceName:
+                            type: string
+                          restartPolicy:
+                            type: string
+                        type: object
+                      type: array
+                    resources:
+                      properties:
+                        claims:
+                          items:
+                            properties:
+                              name:
+                                type: string
+                              request:
+                                type: string
+                            type: object
+                          type: array
+                        limits:
+                          additionalProperties:
+                            type: string
+                          type: object
+                        requests:
+                          additionalProperties:
+                            type: string
+                          type: object
+                      type: object
+                    restartPolicy:
+                      type: string
+                    restartPolicyRules:
+                      items:
+                        properties:
+                          action:
+                            type: string
+                          exitCodes:
+                            properties:
+                              operator:
+                                type: string
+                              values:
+                                items:
+                                  format: int32
+                                  nullable: true
+                                  type: integer
+                                nullable: true
+                                type: array
+                            type: object
+                        type: object
+                      type: array
+                    securityContext:
+                      properties:
+                        allowPrivilegeEscalation:
+                          nullable: true
+                          type: boolean
+                        appArmorProfile:
+                          properties:
+                            localhostProfile:
+                              type: string
+                            type:
+                              type: string
+                          type: object
+                        capabilities:
+                          properties:
+                            add:
+                              items:
+                                type: string
+                              type: array
+                            drop:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        privileged:
+                          nullable: true
+                          type: boolean
+                        procMount:
+                          type: string
+                        readOnlyRootFilesystem:
+                          nullable: true
+                          type: boolean
+                        runAsGroup:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        runAsNonRoot:
+                          nullable: true
+                          type: boolean
+                        runAsUser:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        seLinuxOptions:
+                          properties:
+                            level:
+                              type: string
+                            role:
+                              type: string
+                            type:
+                              type: string
+                            user:
+                              type: string
+                          type: object
+                        seccompProfile:
+                          properties:
+                            localhostProfile:
+                              type: string
+                            type:
+                              type: string
+                          type: object
+                        windowsOptions:
+                          properties:
+                            gmsaCredentialSpec:
+                              type: string
+                            gmsaCredentialSpecName:
+                              type: string
+                            hostProcess:
+                              nullable: true
+                              type: boolean
+                            runAsUserName:
+                              type: string
+                          type: object
+                      type: object
+                    startupProbe:
+                      properties:
+                        exec:
+                          properties:
+                            command:
+                              items:
+                                type: string
+                              type: array
+                          type: object
+                        failureThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        grpc:
+                          properties:
+                            port:
+                              format: int32
+                              type: integer
+                            service:
+                              type: string
+                          type: object
+                        httpGet:
+                          properties:
+                            host:
+                              type: string
+                            httpHeaders:
+                              items:
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                type: object
+                              type: array
+                            path:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                            scheme:
+                              type: string
+                          type: object
+                        initialDelaySeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        periodSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        successThreshold:
+                          format: int32
+                          nullable: true
+                          type: integer
+                        tcpSocket:
+                          properties:
+                            host:
+                              type: string
+                            port:
+                              x-kubernetes-int-or-string: true
+                          type: object
+                        terminationGracePeriodSeconds:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        timeoutSeconds:
+                          format: int32
+                          nullable: true
+                          type: integer
+                      type: object
+                    stdin:
+                      nullable: true
+                      type: boolean
+                    stdinOnce:
+                      nullable: true
+                      type: boolean
+                    terminationMessagePath:
+                      type: string
+                    terminationMessagePolicy:
+                      type: string
+                    tty:
+                      nullable: true
+                      type: boolean
+                    volumeDevices:
+                      items:
+                        properties:
+                          devicePath:
+                            type: string
+                          name:
+                            type: string
+                        type: object
+                      type: array
+                    volumeMounts:
+                      items:
+                        properties:
+                          mountPath:
+                            type: string
+                          mountPropagation:
+                            type: string
+                          name:
+                            type: string
+                          readOnly:
+                            nullable: true
+                            type: boolean
+                          recursiveReadOnly:
+                            type: string
+                          subPath:
+                            type: string
+                          subPathExpr:
+                            type: string
+                        type: object
+                      type: array
+                    workingDir:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+              serviceAccount:
+                properties:
+                  create:
+                    type: boolean
+                  name:
+                    nullable: true
+                    type: string
+                type: object
+              updateStrategy:
+                properties:
+                  type:
+                    type: string
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

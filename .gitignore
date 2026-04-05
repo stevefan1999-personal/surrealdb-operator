@@ -36,3 +36,6 @@ Thumbs.db
 
 ## OMC state
 .omc/
+
+## CRD generation temp dir
+deploy/crds/generated/
