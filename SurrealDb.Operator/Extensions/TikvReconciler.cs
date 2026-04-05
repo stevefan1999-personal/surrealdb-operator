@@ -14,20 +14,35 @@ namespace SurrealDb.Operator.Extensions;
 public sealed record TikvReconciliationResult(bool IsReady, TimeSpan RequeueAfter);
 
 /// <summary>
-/// Reconciles the TidbCluster CR that backs a SurrealDbCluster when storage.backend == tikv.
-/// Creates or updates the TidbCluster, reads its status, and propagates readiness into
-/// the SurrealDbCluster status conditions.
+/// Reconciles the three TiDB Operator v2 CRs that back a SurrealDbCluster when
+/// storage.backend == tikv: Cluster + PDGroup + TiKVGroup (core.pingcap.com/v1alpha1).
+///
+/// All three resources share the same name ({clusterName}-tikv) and carry owner references
+/// to the parent SurrealDbCluster for cascading delete.
 /// </summary>
 public static class TikvReconciler
 {
   private static readonly TimeSpan WaitingRequeue = TimeSpan.FromSeconds(30);
   private static readonly TimeSpan HealthyRequeue = TimeSpan.FromMinutes(5);
 
-  /// <summary>Returns the TidbCluster name for the given SurrealDbCluster name.</summary>
-  public static string GetTidbClusterName(string clusterName) => $"{clusterName}-tikv";
+  /// <summary>Returns the Cluster CR name for the given SurrealDbCluster name.</summary>
+  public static string GetClusterName(string clusterName) => $"{clusterName}-tikv";
 
   /// <summary>
-  /// Reconciles the TidbCluster CR for the given SurrealDbCluster.
+  /// Returns the PDGroup CR name for the given SurrealDbCluster name.
+  /// The PD internal service is named {GetPDGroupName(clusterName)}-pd on port 2379.
+  /// </summary>
+  public static string GetPDGroupName(string clusterName) => GetClusterName(clusterName);
+
+  /// <summary>Returns the TiKVGroup CR name for the given SurrealDbCluster name.</summary>
+  public static string GetTiKVGroupName(string clusterName) => GetClusterName(clusterName);
+
+  /// <summary>Alias for GetClusterName — preserved for BackupController compatibility.</summary>
+  public static string GetTidbClusterName(string clusterName) => GetClusterName(clusterName);
+
+  /// <summary>
+  /// Reconciles the three TiDB Operator v2 CRs for the given SurrealDbCluster.
+  /// Creates or updates: Cluster (lightweight wrapper), PDGroup, and TiKVGroup.
   /// Mutates cluster.Status.Tikv and cluster.Status.Conditions in place;
   /// the caller is responsible for calling UpdateStatusAsync afterward.
   /// </summary>
@@ -39,46 +54,72 @@ public static class TikvReconciler
   {
     var ns = cluster.Metadata.NamespaceProperty;
     var name = cluster.Metadata.Name;
-    var tidbName = GetTidbClusterName(name);
+    var clusterCrName = GetClusterName(name);
+    var pdGroupName = GetPDGroupName(name);
+    var tikvGroupName = GetTiKVGroupName(name);
     var tikvSpec = cluster.Spec.Storage.Tikv ?? new SurrealDbCluster.TikvSpec();
-    var desired = BuildTidbCluster(tidbName, ns, tikvSpec, cluster);
 
     try
     {
-      var existing = await client.GetAsync<TidbCluster>(tidbName, ns, ct);
-      if (existing == null)
+      // 1. Cluster — lightweight wrapper grouping PDGroup + TiKVGroup.
+      var existingCluster = await client.GetAsync<TikvCluster>(clusterCrName, ns, ct);
+      if (existingCluster == null)
       {
-        await client.CreateAsync(desired, ct);
-        logger.LogInformation("Created TidbCluster {Namespace}/{Name}", ns, tidbName);
+        await client.CreateAsync(BuildCluster(clusterCrName, ns, cluster), ct);
+        logger.LogInformation("Created TiKV Cluster {Namespace}/{Name}", ns, clusterCrName);
       }
-      else if (SpecChanged(existing.Spec, desired.Spec))
+
+      // 2. PDGroup — PD (Placement Driver) instances.
+      var desiredPd = BuildPDGroup(pdGroupName, clusterCrName, ns, tikvSpec, cluster);
+      var existingPd = await client.GetAsync<TikvPDGroup>(pdGroupName, ns, ct);
+      if (existingPd == null)
       {
-        existing.Spec = desired.Spec;
-        await client.UpdateAsync(existing, ct);
-        logger.LogInformation("Updated TidbCluster {Namespace}/{Name} spec", ns, tidbName);
+        await client.CreateAsync(desiredPd, ct);
+        logger.LogInformation("Created PDGroup {Namespace}/{Name}", ns, pdGroupName);
+      }
+      else if (PDGroupSpecChanged(existingPd.Spec, desiredPd.Spec))
+      {
+        existingPd.Spec = desiredPd.Spec;
+        await client.UpdateAsync(existingPd, ct);
+        logger.LogInformation("Updated PDGroup {Namespace}/{Name} spec", ns, pdGroupName);
+      }
+
+      // 3. TiKVGroup — TiKV storage instances.
+      var desiredTikv = BuildTiKVGroup(tikvGroupName, clusterCrName, ns, tikvSpec, cluster);
+      var existingTikv = await client.GetAsync<TikvTiKVGroup>(tikvGroupName, ns, ct);
+      if (existingTikv == null)
+      {
+        await client.CreateAsync(desiredTikv, ct);
+        logger.LogInformation("Created TiKVGroup {Namespace}/{Name}", ns, tikvGroupName);
+      }
+      else if (TiKVGroupSpecChanged(existingTikv.Spec, desiredTikv.Spec))
+      {
+        existingTikv.Spec = desiredTikv.Spec;
+        await client.UpdateAsync(existingTikv, ct);
+        logger.LogInformation("Updated TiKVGroup {Namespace}/{Name} spec", ns, tikvGroupName);
       }
     }
     catch (HttpOperationException e) when (e.Response.StatusCode == HttpStatusCode.NotFound)
     {
-      // TiDB Operator CRDs are not installed in the cluster.
+      // TiDB Operator v2 CRDs (core.pingcap.com) are not installed.
       logger.LogWarning(
-        "TiDB Operator is not installed: cannot manage TidbCluster {Namespace}/{Name}. " +
-        "Install tidb-operator to use storage.backend=tikv.",
-        ns, tidbName);
+        "TiDB Operator v2 is not installed: cannot manage TiKV resources {Namespace}/{Name}. " +
+        "Install tidb-operator v2 to use storage.backend=tikv.",
+        ns, clusterCrName);
       SetCondition(cluster, "TiKVReady", "False", "TiDBOperatorNotFound",
-        "TiDB Operator CRDs are not installed. Deploy tidb-operator before using storage.backend=tikv.");
+        "TiDB Operator v2 CRDs (core.pingcap.com) are not installed. " +
+        "Deploy tidb-operator v2 before using storage.backend=tikv.");
       cluster.Status.Tikv = null;
       return new TikvReconciliationResult(false, WaitingRequeue);
     }
 
-    var current = await client.GetAsync<TidbCluster>(tidbName, ns, ct);
-    return BuildResult(cluster, current, tikvSpec);
+    var pdGroup = await client.GetAsync<TikvPDGroup>(pdGroupName, ns, ct);
+    var tikvGroup = await client.GetAsync<TikvTiKVGroup>(tikvGroupName, ns, ct);
+    return BuildResult(cluster, pdGroup, tikvGroup, tikvSpec);
   }
 
-  private static TidbCluster BuildTidbCluster(
-    string name, string? ns, SurrealDbCluster.TikvSpec tikv, SurrealDbCluster owner)
-  {
-    return new TidbCluster
+  private static TikvCluster BuildCluster(string name, string? ns, SurrealDbCluster owner) =>
+    new()
     {
       Metadata = new V1ObjectMeta
       {
@@ -91,55 +132,133 @@ public static class TikvReconciler
         },
         OwnerReferences = [KubernetesExtensions.CreateOwnerReference(owner)],
       },
-      Spec = new TidbCluster.TidbClusterSpec
+      Spec = new TikvCluster.TikvClusterSpec(),
+    };
+
+  private static TikvPDGroup BuildPDGroup(
+    string name, string clusterCrName, string? ns, SurrealDbCluster.TikvSpec tikv, SurrealDbCluster owner) =>
+    new()
+    {
+      Metadata = new V1ObjectMeta
       {
-        Version = tikv.Version,
-        Pd = new TidbCluster.PdSpec
+        Name = name,
+        NamespaceProperty = ns,
+        Labels = new Dictionary<string, string>
         {
-          Replicas = tikv.PdReplicas,
-          StorageClassName = tikv.PdStorage.StorageClassName,
-          Requests = new TidbCluster.StorageRequestSpec { Storage = tikv.PdStorage.Size },
+          [KubernetesExtensions.ManagedByLabel] = KubernetesExtensions.ManagedByValue,
+          [KubernetesExtensions.PartOfLabel] = owner.Metadata.Name,
         },
-        Tikv = new TidbCluster.TikvSpec
+        OwnerReferences = [KubernetesExtensions.CreateOwnerReference(owner)],
+      },
+      Spec = new TikvPDGroup.PDGroupSpec
+      {
+        Cluster = new TikvPDGroup.ClusterReference { Name = clusterCrName },
+        Replicas = tikv.PdReplicas,
+        Template = new TikvPDGroup.PDGroupTemplate
         {
-          Replicas = tikv.TikvReplicas,
-          StorageClassName = tikv.TikvStorage.StorageClassName,
-          Requests = new TidbCluster.StorageRequestSpec { Storage = tikv.TikvStorage.Size },
+          Spec = new TikvPDGroup.PDGroupTemplateSpec
+          {
+            Version = tikv.Version,
+            Volumes =
+            [
+              new()
+              {
+                Name = "data",
+                Storage = tikv.PdStorage.Size,
+                StorageClassName = tikv.PdStorage.StorageClassName,
+                Mounts = [new() { Type = "data" }],
+              },
+            ],
+          },
         },
       },
     };
+
+  private static TikvTiKVGroup BuildTiKVGroup(
+    string name, string clusterCrName, string? ns, SurrealDbCluster.TikvSpec tikv, SurrealDbCluster owner) =>
+    new()
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = name,
+        NamespaceProperty = ns,
+        Labels = new Dictionary<string, string>
+        {
+          [KubernetesExtensions.ManagedByLabel] = KubernetesExtensions.ManagedByValue,
+          [KubernetesExtensions.PartOfLabel] = owner.Metadata.Name,
+        },
+        OwnerReferences = [KubernetesExtensions.CreateOwnerReference(owner)],
+      },
+      Spec = new TikvTiKVGroup.TiKVGroupSpec
+      {
+        Cluster = new TikvTiKVGroup.ClusterReference { Name = clusterCrName },
+        Replicas = tikv.TikvReplicas,
+        Template = new TikvTiKVGroup.TiKVGroupTemplate
+        {
+          Spec = new TikvTiKVGroup.TiKVGroupTemplateSpec
+          {
+            Version = tikv.Version,
+            Volumes =
+            [
+              new()
+              {
+                Name = "data",
+                Storage = tikv.TikvStorage.Size,
+                StorageClassName = tikv.TikvStorage.StorageClassName,
+                Mounts = [new() { Type = "data" }],
+              },
+            ],
+          },
+        },
+      },
+    };
+
+  private static bool PDGroupSpecChanged(
+    TikvPDGroup.PDGroupSpec existing, TikvPDGroup.PDGroupSpec desired)
+  {
+    if (existing.Replicas != desired.Replicas) return true;
+    var es = existing.Template?.Spec;
+    var ds = desired.Template?.Spec;
+    return es?.Version != ds?.Version
+      || es?.Volumes?.FirstOrDefault()?.Storage != ds?.Volumes?.FirstOrDefault()?.Storage
+      || es?.Volumes?.FirstOrDefault()?.StorageClassName != ds?.Volumes?.FirstOrDefault()?.StorageClassName;
   }
 
-  private static bool SpecChanged(
-    TidbCluster.TidbClusterSpec existing, TidbCluster.TidbClusterSpec desired)
+  private static bool TiKVGroupSpecChanged(
+    TikvTiKVGroup.TiKVGroupSpec existing, TikvTiKVGroup.TiKVGroupSpec desired)
   {
-    var pdChanged = existing.Pd?.Replicas != desired.Pd?.Replicas
-      || existing.Pd?.StorageClassName != desired.Pd?.StorageClassName;
-    var tikvChanged = existing.Tikv?.Replicas != desired.Tikv?.Replicas
-      || existing.Tikv?.StorageClassName != desired.Tikv?.StorageClassName;
-    return pdChanged || tikvChanged;
+    if (existing.Replicas != desired.Replicas) return true;
+    var es = existing.Template?.Spec;
+    var ds = desired.Template?.Spec;
+    return es?.Version != ds?.Version
+      || es?.Volumes?.FirstOrDefault()?.Storage != ds?.Volumes?.FirstOrDefault()?.Storage
+      || es?.Volumes?.FirstOrDefault()?.StorageClassName != ds?.Volumes?.FirstOrDefault()?.StorageClassName;
   }
 
   private static TikvReconciliationResult BuildResult(
-    SurrealDbCluster cluster, TidbCluster? current, SurrealDbCluster.TikvSpec tikvSpec)
+    SurrealDbCluster cluster,
+    TikvPDGroup? pdGroup,
+    TikvTiKVGroup? tikvGroup,
+    SurrealDbCluster.TikvSpec tikvSpec)
   {
-    if (current == null)
+    if (pdGroup == null || tikvGroup == null)
     {
       cluster.Status.Tikv = new SurrealDbCluster.TikvStatus();
       SetCondition(cluster, "TiKVReady", "False", "TiKVNotReady",
-        "TiKV cluster is being provisioned");
+        "TiKV resources are being provisioned");
       return new TikvReconciliationResult(false, WaitingRequeue);
     }
 
-    // TiDB Operator exposes a single Ready bool in the stub.
-    // Both PD and TiKV are considered ready when the cluster is Ready.
-    var isReady = current.Status?.Ready ?? false;
+    var pdReady = pdGroup.Status?.ReadyReplicas >= tikvSpec.PdReplicas;
+    var tikvReady = tikvGroup.Status?.ReadyReplicas >= tikvSpec.TikvReplicas;
+    var isReady = pdReady && tikvReady;
+
     cluster.Status.Tikv = new SurrealDbCluster.TikvStatus
     {
-      PdReady = isReady,
-      TikvReady = isReady,
-      PdReplicas = isReady ? (current.Spec?.Pd?.Replicas ?? tikvSpec.PdReplicas) : 0,
-      TikvReplicas = isReady ? (current.Spec?.Tikv?.Replicas ?? tikvSpec.TikvReplicas) : 0,
+      PdReady = pdReady,
+      TikvReady = tikvReady,
+      PdReplicas = pdGroup.Status?.ReadyReplicas ?? 0,
+      TikvReplicas = tikvGroup.Status?.ReadyReplicas ?? 0,
     };
 
     if (!isReady)
