@@ -43,9 +43,9 @@ public static class KubernetesExtensions
   {
     var backendPath = spec.Storage.Backend switch
     {
-      // TiDB Operator names the PD headless service as {tidbcluster-name}-pd.
-      // TidbCluster is named "{clusterName}-tikv", so PD is "{clusterName}-tikv-pd".
-      StorageBackend.TiKV => $"tikv://{TikvReconciler.GetTidbClusterName(clusterName)}-pd:2379",
+      // TiDB Operator v2 names the PD internal service as {pdgroup-name}-pd (port 2379).
+      // PDGroup is named "{clusterName}-tikv", so the PD service is "{clusterName}-tikv-pd".
+      StorageBackend.TiKV => $"tikv://{TikvReconciler.GetPDGroupName(clusterName)}-pd:2379",
       StorageBackend.RocksDb => "rocksdb:///data/surrealdb",
       _ => "memory",
     };
