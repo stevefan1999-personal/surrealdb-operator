@@ -43,30 +43,47 @@ public class TikvReconcilerTests
   private static HttpOperationException NotFoundException() =>
     new() { Response = new HttpResponseMessageWrapper(new HttpResponseMessage(HttpStatusCode.NotFound), "") };
 
-  private static TidbCluster MakeReadyTidbCluster(string name, string ns, int pdReplicas = 3, int tikvReplicas = 3) =>
+  // All three CRs return null (not yet created)
+  private void SetupAllAbsent()
+  {
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvCluster?)null);
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvPDGroup?)null);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvTiKVGroup?)null);
+  }
+
+  // Ready = ReadyReplicas == desired Replicas
+  private static TikvPDGroup MakeReadyPDGroup(string name, string ns, int replicas = 3) =>
     new()
     {
       Metadata = new V1ObjectMeta { Name = name, NamespaceProperty = ns },
-      Spec = new TidbCluster.TidbClusterSpec
-      {
-        Version = "v8.5.0",
-        Pd = new TidbCluster.PdSpec { Replicas = pdReplicas },
-        Tikv = new TidbCluster.TikvSpec { Replicas = tikvReplicas },
-      },
-      Status = new TidbCluster.TidbClusterStatus { Ready = true },
+      Spec = new TikvPDGroup.PDGroupSpec { Replicas = replicas },
+      Status = new TikvPDGroup.PDGroupStatus { ReadyReplicas = replicas, Replicas = replicas },
+    };
+
+  private static TikvTiKVGroup MakeReadyTiKVGroup(string name, string ns, int replicas = 3) =>
+    new()
+    {
+      Metadata = new V1ObjectMeta { Name = name, NamespaceProperty = ns },
+      Spec = new TikvTiKVGroup.TiKVGroupSpec { Replicas = replicas },
+      Status = new TikvTiKVGroup.TiKVGroupStatus { ReadyReplicas = replicas, Replicas = replicas },
     };
 
   [Test]
   public async Task ReconcileTikvClusterAsync_SetsVersionFromTikvSpec()
   {
     var cluster = MakeCluster(configureTikv: t => t.Version = "v7.1.0");
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null);
+    SetupAllAbsent();
 
     await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
 
     await _client.Received().CreateAsync(
-      Arg.Is<TidbCluster>(t => t.Spec.Version == "v7.1.0"),
+      Arg.Is<TikvPDGroup>(t => t.Spec.Template!.Spec!.Version == "v7.1.0"),
+      Arg.Any<CancellationToken>());
+    await _client.Received().CreateAsync(
+      Arg.Is<TikvTiKVGroup>(t => t.Spec.Template!.Spec!.Version == "v7.1.0"),
       Arg.Any<CancellationToken>());
   }
 
@@ -78,71 +95,114 @@ public class TikvReconcilerTests
       t.PdReplicas = 1;
       t.TikvReplicas = 5;
     });
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null);
+    SetupAllAbsent();
 
     await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
 
     await _client.Received().CreateAsync(
-      Arg.Is<TidbCluster>(t => t.Spec.Pd!.Replicas == 1 && t.Spec.Tikv!.Replicas == 5),
+      Arg.Is<TikvPDGroup>(t => t.Spec.Replicas == 1),
+      Arg.Any<CancellationToken>());
+    await _client.Received().CreateAsync(
+      Arg.Is<TikvTiKVGroup>(t => t.Spec.Replicas == 5),
       Arg.Any<CancellationToken>());
   }
 
   [Test]
-  public async Task ReconcileTikvClusterAsync_SetsStorageRequests()
+  public async Task ReconcileTikvClusterAsync_SetsStorageVolumes()
   {
     var cluster = MakeCluster(configureTikv: t =>
     {
       t.PdStorage = new SurrealDbCluster.StorageVolumeSpec { Size = "2Gi" };
       t.TikvStorage = new SurrealDbCluster.StorageVolumeSpec { Size = "20Gi" };
     });
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null);
+    SetupAllAbsent();
 
     await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
 
+    // Storage lives at VolumeSpec.Storage, not in Mounts
     await _client.Received().CreateAsync(
-      Arg.Is<TidbCluster>(t =>
-        t.Spec.Pd!.Requests!.Storage == "2Gi" &&
-        t.Spec.Tikv!.Requests!.Storage == "20Gi"),
+      Arg.Is<TikvPDGroup>(t => t.Spec.Template!.Spec!.Volumes![0].Storage == "2Gi"),
+      Arg.Any<CancellationToken>());
+    await _client.Received().CreateAsync(
+      Arg.Is<TikvTiKVGroup>(t => t.Spec.Template!.Spec!.Volumes![0].Storage == "20Gi"),
       Arg.Any<CancellationToken>());
   }
 
   [Test]
-  public async Task ReconcileTikvClusterAsync_CreatesTidbCluster_WhenNoneExists()
+  public async Task ReconcileTikvClusterAsync_SetsClusterReference()
   {
-    var cluster = MakeCluster();
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null);
+    var cluster = MakeCluster(name: "mycluster");
+    SetupAllAbsent();
 
     await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
 
-    await _client.Received(1).CreateAsync(Arg.Any<TidbCluster>(), Arg.Any<CancellationToken>());
+    var expectedName = TikvReconciler.GetClusterName("mycluster");
+    await _client.Received().CreateAsync(
+      Arg.Is<TikvPDGroup>(t => t.Spec.Cluster.Name == expectedName),
+      Arg.Any<CancellationToken>());
+    await _client.Received().CreateAsync(
+      Arg.Is<TikvTiKVGroup>(t => t.Spec.Cluster.Name == expectedName),
+      Arg.Any<CancellationToken>());
   }
 
   [Test]
-  public async Task ReconcileTikvClusterAsync_UpdatesTidbCluster_WhenSpecChanges()
+  public async Task ReconcileTikvClusterAsync_CreatesThreeCRs_WhenNoneExist()
   {
-    var cluster = MakeCluster(configureTikv: t => t.TikvReplicas = 5);
-    // First GetAsync: existing cluster with stale replica count
-    var existing = new TidbCluster
+    var cluster = MakeCluster();
+    SetupAllAbsent();
+
+    await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
+
+    await _client.Received(1).CreateAsync(Arg.Any<TikvCluster>(), Arg.Any<CancellationToken>());
+    await _client.Received(1).CreateAsync(Arg.Any<TikvPDGroup>(), Arg.Any<CancellationToken>());
+    await _client.Received(1).CreateAsync(Arg.Any<TikvTiKVGroup>(), Arg.Any<CancellationToken>());
+  }
+
+  [Test]
+  public async Task ReconcileTikvClusterAsync_UpdatesPDGroup_WhenReplicasChange()
+  {
+    var cluster = MakeCluster(configureTikv: t => t.PdReplicas = 5);
+    var existingPD = new TikvPDGroup
     {
-      Metadata = new V1ObjectMeta { Name = "test-tikv", NamespaceProperty = "default" },
-      Spec = new TidbCluster.TidbClusterSpec
-      {
-        Pd = new TidbCluster.PdSpec { Replicas = 3 },
-        Tikv = new TidbCluster.TikvSpec { Replicas = 3 },
-      },
-      Status = new TidbCluster.TidbClusterStatus { Ready = true },
+      Metadata = new V1ObjectMeta { Name = "test-pd", NamespaceProperty = "default" },
+      Spec = new TikvPDGroup.PDGroupSpec { Replicas = 3 },
+      Status = new TikvPDGroup.PDGroupStatus { ReadyReplicas = 3, Replicas = 3 },
     };
-    // Second GetAsync: post-update status read
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns(existing, existing);
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new TikvCluster { Metadata = new V1ObjectMeta { Name = "test-tikv" } });
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(existingPD, existingPD);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvTiKVGroup?)null, (TikvTiKVGroup?)null);
 
     await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
 
     await _client.Received().UpdateAsync(
-      Arg.Is<TidbCluster>(t => t.Spec.Tikv!.Replicas == 5),
+      Arg.Is<TikvPDGroup>(t => t.Spec.Replicas == 5),
+      Arg.Any<CancellationToken>());
+  }
+
+  [Test]
+  public async Task ReconcileTikvClusterAsync_UpdatesTiKVGroup_WhenReplicasChange()
+  {
+    var cluster = MakeCluster(configureTikv: t => t.TikvReplicas = 5);
+    var existingTiKV = new TikvTiKVGroup
+    {
+      Metadata = new V1ObjectMeta { Name = "test-tikv-group", NamespaceProperty = "default" },
+      Spec = new TikvTiKVGroup.TiKVGroupSpec { Replicas = 3 },
+      Status = new TikvTiKVGroup.TiKVGroupStatus { ReadyReplicas = 3, Replicas = 3 },
+    };
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new TikvCluster { Metadata = new V1ObjectMeta { Name = "test-tikv" } });
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvPDGroup?)null, (TikvPDGroup?)null);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(existingTiKV, existingTiKV);
+
+    await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
+
+    await _client.Received().UpdateAsync(
+      Arg.Is<TikvTiKVGroup>(t => t.Spec.Replicas == 5),
       Arg.Any<CancellationToken>());
   }
 
@@ -150,7 +210,7 @@ public class TikvReconcilerTests
   public async Task ReconcileTikvClusterAsync_SetsTiKVReadyFalse_WithTiDBOperatorNotFoundReason_WhenCrdsMissing()
   {
     var cluster = MakeCluster();
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Throws(NotFoundException());
 
     var result = await TikvReconciler.ReconcileTikvClusterAsync(
@@ -163,13 +223,18 @@ public class TikvReconcilerTests
   }
 
   [Test]
-  public async Task ReconcileTikvClusterAsync_SetsTiKVReadyTrue_WhenTiKVClusterIsReady()
+  public async Task ReconcileTikvClusterAsync_SetsTiKVReadyTrue_WhenBothGroupsAreReady()
   {
     var cluster = MakeCluster();
-    var readyCluster = MakeReadyTidbCluster("test-tikv", "default");
-    // First call: no existing → CreateAsync; second call: status read returns ready
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null, readyCluster);
+    var readyPD = MakeReadyPDGroup("test-pd", "default");
+    var readyTiKV = MakeReadyTiKVGroup("test-tikv-group", "default");
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new TikvCluster { Metadata = new V1ObjectMeta { Name = "test-tikv" } });
+    // First call: reconcile (null → create); second call: status read → ready
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvPDGroup?)null, readyPD);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvTiKVGroup?)null, readyTiKV);
 
     var result = await TikvReconciler.ReconcileTikvClusterAsync(
       _client, cluster, NullLogger.Instance, CancellationToken.None);
@@ -181,16 +246,48 @@ public class TikvReconcilerTests
   }
 
   [Test]
-  public async Task ReconcileTikvClusterAsync_PropagatesReplicaCounts_WhenTiKVReady()
+  public async Task ReconcileTikvClusterAsync_SetsTiKVReadyFalse_WhenOnlyPDIsReady()
+  {
+    var cluster = MakeCluster();
+    var readyPD = MakeReadyPDGroup("test-pd", "default");
+    var notReadyTiKV = new TikvTiKVGroup
+    {
+      Metadata = new V1ObjectMeta { Name = "test-tikv-group" },
+      Spec = new TikvTiKVGroup.TiKVGroupSpec { Replicas = 3 },
+      Status = new TikvTiKVGroup.TiKVGroupStatus { ReadyReplicas = 0, Replicas = 3 },
+    };
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new TikvCluster { Metadata = new V1ObjectMeta { Name = "test-tikv" } });
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(readyPD, readyPD);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(notReadyTiKV, notReadyTiKV);
+
+    var result = await TikvReconciler.ReconcileTikvClusterAsync(
+      _client, cluster, NullLogger.Instance, CancellationToken.None);
+
+    await Assert.That(result.IsReady).IsEqualTo(false);
+    var condition = cluster.Status.Conditions!.Single(c => c.Type == "TiKVReady");
+    await Assert.That(condition.Status).IsEqualTo("False");
+    await Assert.That(condition.Reason).IsEqualTo("TiKVNotReady");
+  }
+
+  [Test]
+  public async Task ReconcileTikvClusterAsync_PropagatesReplicaCounts_WhenBothGroupsReady()
   {
     var cluster = MakeCluster(configureTikv: t =>
     {
       t.PdReplicas = 1;
       t.TikvReplicas = 3;
     });
-    var readyCluster = MakeReadyTidbCluster("test-tikv", "default", pdReplicas: 1, tikvReplicas: 3);
-    _client.GetAsync<TidbCluster>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((TidbCluster?)null, readyCluster);
+    var readyPD = MakeReadyPDGroup("test-pd", "default", replicas: 1);
+    var readyTiKV = MakeReadyTiKVGroup("test-tikv-group", "default", replicas: 3);
+    _client.GetAsync<TikvCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvCluster?)null);
+    _client.GetAsync<TikvPDGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvPDGroup?)null, readyPD);
+    _client.GetAsync<TikvTiKVGroup>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((TikvTiKVGroup?)null, readyTiKV);
 
     await TikvReconciler.ReconcileTikvClusterAsync(_client, cluster, NullLogger.Instance, CancellationToken.None);
 
