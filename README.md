@@ -199,6 +199,32 @@ kubectl describe surrealdbcluster my-cluster
 | `persistence.enabled` | boolean | `false` | Enable PVC for rocksdb backend |
 | `persistence.size` | string | `10Gi` | PVC size for rocksdb backend |
 
+### `spec.service`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | string | `ClusterIP` | Kubernetes Service type: `ClusterIP`, `NodePort`, or `LoadBalancer` |
+| `port` | integer | `8000` | Service port (forwards to SurrealDB container port) |
+
+Use `ClusterIP` for internal access (expose via Ingress or `kubectl port-forward`).
+Use `NodePort` for dev/test clusters without a load-balancer controller.
+Use `LoadBalancer` on cloud clusters with a cloud load-balancer provider.
+
+### `spec.ingress`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | boolean | `false` | Create an Ingress resource |
+| `className` | string | — | `ingressClassName` (e.g. `nginx`, `traefik`) |
+| `hosts[*].host` | string | — | Virtual hostname |
+| `hosts[*].paths[*].path` | string | `/` | URL path prefix |
+| `hosts[*].paths[*].pathType` | string | `Prefix` | Path match type (`Prefix` or `Exact`) |
+| `tls[*].secretName` | string | — | TLS Secret name for this host group |
+| `tls[*].hosts` | array | — | Hostnames covered by the TLS certificate |
+
+The operator updates the Ingress on every reconcile to reflect spec changes.
+Both Service and Ingress carry owner references and are garbage-collected when the cluster is deleted.
+
 ### `spec.backup`
 
 | Field | Type | Default | Description |
