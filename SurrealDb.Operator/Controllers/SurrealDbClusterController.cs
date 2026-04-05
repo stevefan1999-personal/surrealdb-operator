@@ -28,7 +28,7 @@ public class SurrealDbClusterController(
     if (entity.Spec.ServiceAccount.Create)
       await ReconcileServiceAccount(entity, ct);
 
-    // When storage backend is TiKV, reconcile the TidbCluster first and gate
+    // When storage backend is TiKV, reconcile the TiDB Operator v2 resources first and gate
     // SurrealDB deployment on TiKV readiness to avoid crash-loop restarts.
     if (entity.Spec.Storage.Backend == StorageBackend.TiKV)
     {
