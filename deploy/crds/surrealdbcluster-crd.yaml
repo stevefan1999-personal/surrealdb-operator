@@ -57,7 +57,7 @@ spec:
                           default: surrealdb/surrealdb
                         tag:
                           type: string
-                          default: latest
+                          default: v3.0.1
                         pullPolicy:
                           type: string
                           enum: [Always, IfNotPresent, Never]
