@@ -1,0 +1,115 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backupschedules.surrealdb.io
+spec:
+  group: surrealdb.io
+  names:
+    kind: BackupSchedule
+    listKind: BackupScheduleList
+    plural: backupschedules
+    singular: backupschedule
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          status:
+            properties:
+              lastBackupTime:
+                nullable: true
+                type: string
+              nextBackupTime:
+                nullable: true
+                type: string
+              activeBackups:
+                format: int32
+                type: integer
+              expiredBackups:
+                format: int32
+                type: integer
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      type: string
+                    status:
+                      type: string
+                    type:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
+            type: object
+          spec:
+            properties:
+              clusterRef:
+                properties:
+                  name:
+                    type: string
+                type: object
+              destinationRef:
+                properties:
+                  name:
+                    type: string
+                type: object
+              schedule:
+                type: string
+              retain:
+                properties:
+                  last:
+                    format: int32
+                    nullable: true
+                    type: integer
+                  hourly:
+                    format: int32
+                    nullable: true
+                    type: integer
+                  daily:
+                    format: int32
+                    nullable: true
+                    type: integer
+                  weekly:
+                    format: int32
+                    nullable: true
+                    type: integer
+                  monthly:
+                    format: int32
+                    nullable: true
+                    type: integer
+                  yearly:
+                    format: int32
+                    nullable: true
+                    type: integer
+                type: object
+              hardRetentionLimit:
+                format: int32
+                type: integer
+              backupTemplate:
+                nullable: true
+                properties:
+                  spec:
+                    properties:
+                      retentionPolicy:
+                        enum:
+                        - soft
+                        - hard
+                        type: string
+                    type: object
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
