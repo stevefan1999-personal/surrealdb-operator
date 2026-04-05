@@ -274,13 +274,13 @@ public class SurrealDbClusterController(
       SecurityContext = spec.SecurityContext,
       LivenessProbe = new V1Probe
       {
-        HttpGet = new V1HTTPGetAction { Path = "/health", Port = surrealSpec.Port },
+        HttpGet = new V1HTTPGetAction { Path = "/health", Port = surrealSpec.Port, Scheme = spec.Tls?.Enabled == true ? "HTTPS" : "HTTP" },
         InitialDelaySeconds = 15,
         PeriodSeconds = 20,
       },
       ReadinessProbe = new V1Probe
       {
-        HttpGet = new V1HTTPGetAction { Path = "/health", Port = surrealSpec.Port },
+        HttpGet = new V1HTTPGetAction { Path = "/health", Port = surrealSpec.Port, Scheme = spec.Tls?.Enabled == true ? "HTTPS" : "HTTP" },
         InitialDelaySeconds = 5,
         PeriodSeconds = 10,
       },
