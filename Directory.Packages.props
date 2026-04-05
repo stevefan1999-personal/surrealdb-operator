@@ -1,0 +1,28 @@
+<Project>
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- KubeOps SDK -->
+    <PackageVersion Include="KubeOps.Abstractions" Version="10.3.2" />
+    <PackageVersion Include="KubeOps.Generator" Version="10.3.2" />
+    <PackageVersion Include="KubeOps.Operator" Version="10.3.2" />
+    <PackageVersion Include="KubeOps.KubernetesClient" Version="10.3.2" />
+    <PackageVersion Include="KubeOps.Transpiler" Version="10.3.2" />
+
+    <!-- Testing -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.0.2" />
+    <PackageVersion Include="FluentAssertions" Version="8.3.0" />
+    <PackageVersion Include="NSubstitute" Version="5.3.0" />
+    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
+
+    <!-- Logging -->
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.0-preview.4.25258.110" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.0-preview.4.25258.110" />
+  </ItemGroup>
+
+</Project>

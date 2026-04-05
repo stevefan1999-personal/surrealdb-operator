@@ -1,0 +1,10 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="SurrealDb.Operator.Crd/SurrealDb.Operator.Crd.csproj" />
+  <Project Path="SurrealDb.Operator/SurrealDb.Operator.csproj" />
+  <Project Path="SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj" />
+  <Project Path="SurrealDb.Operator.Crd.Tests/SurrealDb.Operator.Crd.Tests.csproj" />
+</Solution>

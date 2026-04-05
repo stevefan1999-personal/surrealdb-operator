@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPublishable>true</IsPublishable>
+    <EnableSdkContainerSupport>true</EnableSdkContainerSupport>
+    <RuntimeIdentifiers>linux-musl-x64;linux-musl-arm64</RuntimeIdentifiers>
+    <ContainerRuntimeIdentifiers>linux-musl-x64;linux-musl-arm64</ContainerRuntimeIdentifiers>
+    <ContainerFamily>alpine</ContainerFamily>
+    <SelfContained>true</SelfContained>
+    <ContainerRegistry>ghcr.io</ContainerRegistry>
+    <ContainerRepository>stevefan1999-personal/surrealdb-operator</ContainerRepository>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="KubeOps.Generator" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <PackageReference Include="KubeOps.Operator" />
+    <PackageReference Include="KubeOps.KubernetesClient" />
+    <ProjectReference Include="../SurrealDb.Operator.Crd/SurrealDb.Operator.Crd.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SurrealDb.Operator.Tests" />
+  </ItemGroup>
+
+</Project>
