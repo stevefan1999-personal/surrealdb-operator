@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
-    <PackageReference Include="SurrealDb.Net" />
+    <ProjectReference Include="../../surrealdb.net/SurrealDb.Net/SurrealDb.Net.csproj" />
     <PackageReference Include="Swashbuckle.AspNetCore" />
   </ItemGroup>
 

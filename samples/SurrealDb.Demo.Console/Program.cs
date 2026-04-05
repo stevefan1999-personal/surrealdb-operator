@@ -6,7 +6,7 @@ var endpoint = args.Length > 0 ? args[0] : "http://localhost:8000";
 
 Console.WriteLine($"Connecting to SurrealDB at {endpoint}...");
 
-using var db = new SurrealDbClient(endpoint);
+await using var db = new SurrealDbClient(endpoint);
 
 await db.SignIn(new RootAuth { Username = "root", Password = "root" });
 await db.Use("demo", "demo");
