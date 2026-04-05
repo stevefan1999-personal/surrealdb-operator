@@ -38,23 +38,19 @@ public static class KubernetesExtensions
     };
 
   /// <summary>Builds the SurrealDB start command arguments from the cluster spec.</summary>
-  public static string[] BuildSurrealDbArgs(SurrealDbCluster.SurrealDbClusterSpec spec)
+  public static string[] BuildSurrealDbArgs(SurrealDbCluster.SurrealDbClusterSpec spec, string clusterName)
   {
     var backendPath = spec.Storage.Backend switch
     {
-      StorageBackend.TiKV => $"tikv://{GetPdServiceName(spec)}:2379",
+      // TiDB Operator names the PD headless service as {tidbcluster-name}-pd.
+      // TidbCluster is named "{clusterName}-tikv", so PD is "{clusterName}-tikv-pd".
+      StorageBackend.TiKV => $"tikv://{TikvReconciler.GetTidbClusterName(clusterName)}-pd:2379",
       StorageBackend.RocksDb => "rocksdb:///data/surrealdb",
       _ => "memory",
     };
 
     return ["start", "--bind", $"0.0.0.0:{spec.Surrealdb.Port}", "--log", spec.Surrealdb.LogLevel, backendPath];
   }
-
-  /// <summary>Returns the headless PD service name for TiKV discovery.</summary>
-  private static string GetPdServiceName(SurrealDbCluster.SurrealDbClusterSpec spec) =>
-    // TiDB Operator names the PD service as: {tidbcluster-name}-pd
-    // We name the TidbCluster the same as the SurrealDbCluster
-    "tikv-cluster-pd";
 
   public static string GetDeploymentName(string clusterName) => $"{clusterName}-surrealdb";
   public static string GetServiceName(string clusterName) => $"{clusterName}-surrealdb";

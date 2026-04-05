@@ -25,6 +25,18 @@ public class SurrealDbClusterController(
     if (entity.Spec.ServiceAccount.Create)
       await ReconcileServiceAccount(entity, ct);
 
+    // When storage backend is TiKV, reconcile the TidbCluster first and gate
+    // SurrealDB deployment on TiKV readiness to avoid crash-loop restarts.
+    if (entity.Spec.Storage.Backend == StorageBackend.TiKV)
+    {
+      var tikvResult = await TikvReconciler.ReconcileTikvClusterAsync(client, entity, logger, ct);
+      if (!tikvResult.IsReady)
+      {
+        await UpdateStatus(entity, ct);
+        return ReconciliationResult<SurrealDbCluster>.Success(entity, tikvResult.RequeueAfter);
+      }
+    }
+
     await ReconcileConfigMap(entity, ct);
     await ReconcileDeployment(entity, ct);
     await ReconcileService(entity, ct);
@@ -149,7 +161,7 @@ public class SurrealDbClusterController(
       Name = "surrealdb",
       Image = surrealSpec.Image.FullImage,
       ImagePullPolicy = surrealSpec.Image.PullPolicy,
-      Args = KubernetesExtensions.BuildSurrealDbArgs(spec),
+      Args = KubernetesExtensions.BuildSurrealDbArgs(spec, entity.Metadata.Name),
       Ports = [new V1ContainerPort { ContainerPort = surrealSpec.Port, Name = "http" }],
       Env = envVars.Count > 0 ? envVars : null,
       VolumeMounts = volumeMounts.Count > 0 ? volumeMounts : null,
