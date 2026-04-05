@@ -15,6 +15,9 @@ public partial class TidbCluster : CustomKubernetesEntity<TidbCluster.TidbCluste
 {
   public class TidbClusterSpec
   {
+    /// <summary>TiDB cluster version (e.g. "v8.5.0"). Required by TiDB Operator.</summary>
+    public string Version { get; set; } = "v8.5.0";
+
     /// <summary>PD (Placement Driver) component configuration.</summary>
     public PdSpec? Pd { get; set; }
 

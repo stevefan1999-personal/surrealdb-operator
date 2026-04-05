@@ -124,6 +124,9 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
 
   public class TikvSpec
   {
+    /// <summary>TiKV cluster version (e.g. "v8.5.0").</summary>
+    public string Version { get; set; } = "v8.5.0";
+
     /// <summary>Number of PD (Placement Driver) replicas. Should be an odd number.</summary>
     public int PdReplicas { get; set; } = 3;
 

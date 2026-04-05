@@ -93,6 +93,7 @@ public static class TikvReconciler
       },
       Spec = new TidbCluster.TidbClusterSpec
       {
+        Version = tikv.Version,
         Pd = new TidbCluster.PdSpec
         {
           Replicas = tikv.PdReplicas,
