@@ -44,6 +44,9 @@ public class SurrealDbClusterController(
     if (entity.Spec.Ingress.Enabled)
       await ReconcileIngress(entity, ct);
 
+    if (entity.Spec.Tls?.Enabled == true)
+      await TlsReconciler.ReconcileTlsAsync(client, entity, logger, ct);
+
     await UpdateStatus(entity, ct);
 
     return ReconciliationResult<SurrealDbCluster>.Success(entity, TimeSpan.FromMinutes(5));
@@ -138,6 +141,8 @@ public class SurrealDbClusterController(
     var volumeMounts = new List<V1VolumeMount>();
     if (spec.Storage.Backend == StorageBackend.RocksDb)
       volumeMounts.Add(new V1VolumeMount { Name = "data", MountPath = "/data" });
+    if (spec.Tls?.Enabled == true)
+      volumeMounts.Add(new V1VolumeMount { Name = "tls", MountPath = "/etc/surrealdb/tls", ReadOnlyProperty = true });
     if (spec.ExtraVolumeMounts is { Count: > 0 })
       volumeMounts.AddRange(spec.ExtraVolumeMounts);
 
@@ -150,6 +155,17 @@ public class SurrealDbClusterController(
         PersistentVolumeClaim = new V1PersistentVolumeClaimVolumeSource
         {
           ClaimName = $"{entity.Metadata.Name}-data",
+        },
+      });
+    }
+    if (spec.Tls?.Enabled == true)
+    {
+      volumes.Add(new V1Volume
+      {
+        Name = "tls",
+        Secret = new V1SecretVolumeSource
+        {
+          SecretName = KubernetesExtensions.GetTlsSecretName(entity.Metadata.Name, spec.Tls),
         },
       });
     }
@@ -320,6 +336,10 @@ public class SurrealDbClusterController(
       Tls = ingressSpec.Tls,
     };
 
+    var annotations = new Dictionary<string, string>();
+    if (entity.Spec.Tls?.Enabled == true && entity.Spec.Tls.IssuerRef?.Kind == "ClusterIssuer")
+      annotations["cert-manager.io/cluster-issuer"] = entity.Spec.Tls.IssuerRef.Name;
+
     var existing = await client.GetAsync<V1Ingress>(ingressName, ns, ct);
     if (existing == null)
     {
@@ -330,6 +350,7 @@ public class SurrealDbClusterController(
           Name = ingressName,
           NamespaceProperty = ns,
           Labels = labels,
+          Annotations = annotations.Count > 0 ? annotations : null,
           OwnerReferences = [KubernetesExtensions.CreateOwnerReference(entity)],
         },
         Spec = k8sIngressSpec,
@@ -340,6 +361,7 @@ public class SurrealDbClusterController(
     else
     {
       existing.Spec = k8sIngressSpec;
+      existing.Metadata.Annotations = annotations.Count > 0 ? annotations : null;
       await client.UpdateAsync(existing, ct);
     }
   }
