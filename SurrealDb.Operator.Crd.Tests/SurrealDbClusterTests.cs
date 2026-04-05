@@ -83,7 +83,7 @@ public class SurrealDbClusterTests
     var spec = new SurrealDbCluster.ImageSpec();
 
     await Assert.That(spec.Repository).IsEqualTo("surrealdb/surrealdb");
-    await Assert.That(spec.Tag).IsEqualTo("latest");
+    await Assert.That(spec.Tag).IsEqualTo("v3.0.5");
     await Assert.That(spec.PullPolicy).IsEqualTo("IfNotPresent");
   }
 

@@ -18,7 +18,7 @@ spec:
     replicas: 3
     image:
       repository: surrealdb/surrealdb
-      tag: latest
+      tag: v3.0.5
       pullPolicy: IfNotPresent
     port: 8000
     logLevel: info

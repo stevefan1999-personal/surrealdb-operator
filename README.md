@@ -88,7 +88,7 @@ spec:
     replicas: 1
     image:
       repository: surrealdb/surrealdb
-      tag: latest
+      tag: v3.0.5
     port: 8000
     logLevel: info
     auth:
@@ -119,7 +119,7 @@ spec:
     replicas: 3
     image:
       repository: surrealdb/surrealdb
-      tag: v2.0.0
+      tag: v3.0.5
     logLevel: warn
     auth:
       rootUsername: root
@@ -179,7 +179,7 @@ kubectl describe surrealdbcluster my-cluster
 |-------|------|---------|-------------|
 | `replicas` | integer | `1` | Number of SurrealDB pods |
 | `image.repository` | string | `surrealdb/surrealdb` | Container image repository |
-| `image.tag` | string | `latest` | Container image tag |
+| `image.tag` | string | `v3.0.5` | Container image tag |
 | `image.pullPolicy` | string | `IfNotPresent` | Image pull policy |
 | `port` | integer | `8000` | SurrealDB listen port |
 | `logLevel` | string | `info` | Log level (`none`/`error`/`warn`/`info`/`debug`/`trace`) |
