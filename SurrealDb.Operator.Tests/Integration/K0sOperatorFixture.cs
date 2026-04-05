@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using k8s.Models;
 using KubeOps.KubernetesClient;
 using KubeOps.Operator;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,64 +7,58 @@ using Microsoft.Extensions.Hosting;
 namespace SurrealDb.Operator.Tests.Integration;
 
 /// <summary>
-/// Shared state for integration tests running the operator in-process against local k0s.
-/// Lifecycle managed via [Before(Class)] / [After(Class)] in the test class.
+/// Starts the SurrealDB operator in-process against the local k0s cluster.
+/// Creates an isolated test namespace scoped to this fixture instance.
+/// Uses a synchronous constructor (blocking) because TUnit's PropertyInjectionSourceGenerator
+/// throws on IAsyncInitializer when types aren't fully resolved during code generation.
 /// </summary>
-public sealed class K0sOperatorFixture
+public sealed class K0sOperatorFixture : IDisposable
 {
-  private IHost? _host;
+  private readonly IHost _host;
 
-  public IKubernetesClient Client { get; private set; } = null!;
+  public IKubernetesClient Client { get; }
+
+  /// <summary>Unique per-fixture namespace to isolate all created resources.</summary>
   public string Namespace { get; } = $"surrealdb-inttest-{Guid.NewGuid().ToString("N")[..8]}";
 
-  public async Task StartAsync()
+  public K0sOperatorFixture()
   {
     EnsureClusterAccessible();
-    await InstallCrdAsync();
-    await RunKubectlAsync($"create namespace {Namespace}");
+    RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/surrealdbcluster-crd.yaml")}\"");
+    RunKubectl($"create namespace {Namespace}");
 
     var builder = Host.CreateApplicationBuilder();
     builder.Services.AddKubernetesOperator().RegisterComponents();
     _host = builder.Build();
-    await _host.StartAsync();
+    _host.StartAsync().GetAwaiter().GetResult();
 
     Client = _host.Services.GetRequiredService<IKubernetesClient>();
   }
 
-  public async Task StopAsync()
+  public void Dispose()
   {
-    if (_host is not null)
-    {
-      await _host.StopAsync(TimeSpan.FromSeconds(10));
-      _host.Dispose();
-    }
-
-    try { await RunKubectlAsync($"delete namespace {Namespace} --ignore-not-found"); }
+    _host.StopAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+    _host.Dispose();
+    try { RunKubectl($"delete namespace {Namespace} --ignore-not-found"); }
     catch { /* best-effort cleanup */ }
   }
 
   private static void EnsureClusterAccessible()
   {
-    using var process = StartProcess("kubectl", "cluster-info");
-    process.WaitForExit();
-    if (process.ExitCode != 0)
+    using var p = StartProcess("kubectl", "cluster-info");
+    p.WaitForExit();
+    if (p.ExitCode != 0)
       throw new InvalidOperationException(
         "k0s cluster is not accessible. Ensure k0s is running and kubectl is configured.");
   }
 
-  private static async Task InstallCrdAsync()
+  private static void RunKubectl(string arguments)
   {
-    var crdPath = FindRepositoryFile("deploy/crds/surrealdbcluster-crd.yaml");
-    await RunKubectlAsync($"apply -f \"{crdPath}\"");
-  }
-
-  private static async Task RunKubectlAsync(string arguments)
-  {
-    using var process = StartProcess("kubectl", arguments);
-    await process.WaitForExitAsync();
-    if (process.ExitCode != 0)
+    using var p = StartProcess("kubectl", arguments);
+    p.WaitForExit();
+    if (p.ExitCode != 0)
     {
-      var error = await process.StandardError.ReadToEndAsync();
+      var error = p.StandardError.ReadToEnd();
       throw new InvalidOperationException($"kubectl {arguments} failed: {error}");
     }
   }
