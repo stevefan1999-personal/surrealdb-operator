@@ -374,13 +374,18 @@ public class BackupController(
   {
     entity.Status.Conditions ??= [];
     var idx = entity.Status.Conditions.FindIndex(c => c.Type == type);
+    // Only update LastTransitionTime when the Status value actually changes.
+    var existing = idx >= 0 ? entity.Status.Conditions[idx] : null;
+    var transitionTime = existing?.Status == status
+      ? existing.LastTransitionTime
+      : DateTime.UtcNow;
     var condition = new V1Condition
     {
       Type = type,
       Status = status,
       Reason = reason,
       Message = message,
-      LastTransitionTime = DateTime.UtcNow,
+      LastTransitionTime = transitionTime,
     };
     if (idx >= 0)
       entity.Status.Conditions[idx] = condition;
