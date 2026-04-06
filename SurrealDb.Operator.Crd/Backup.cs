@@ -52,5 +52,36 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
 
     /// <summary>Human-readable message describing the current phase or last error.</summary>
     public string? Message { get; set; }
+
+    /// <summary>
+    /// Standard Kubernetes status conditions for this backup.
+    /// Expected condition types are defined in <see cref="ConditionType"/>.
+    /// </summary>
+    public List<V1Condition>? Conditions { get; set; }
+  }
+
+  /// <summary>
+  /// Well-known condition type strings written to <see cref="BackupStatus.Conditions"/>.
+  /// Use these constants in the controller to avoid magic strings.
+  /// </summary>
+  public static class ConditionType
+  {
+    /// <summary>VolSync ReplicationSource is actively syncing this backup.</summary>
+    public const string Synchronizing = "Synchronizing";
+
+    /// <summary>Backup finished successfully and data is stored in the repository.</summary>
+    public const string Complete = "Complete";
+
+    /// <summary>Backup failed; see Reason/Message for details.</summary>
+    public const string Failed = "Failed";
+
+    /// <summary>Backup has expired per the retention policy and is pending deletion.</summary>
+    public const string Expired = "Expired";
+
+    /// <summary>
+    /// Backup data has been actively verified to exist in the repository.
+    /// True = data present; False = ReplicationSource deleted or data missing.
+    /// </summary>
+    public const string DataVerified = "DataVerified";
   }
 }
