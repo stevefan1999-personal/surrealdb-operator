@@ -5,7 +5,7 @@
 # The BackupController scales the Deployment to 0, triggers VolSync, then restores replicas.
 #
 # kubectl apply -f samples/deploy/examples/11-backup-manual.yaml
-# kubectl get backup prod-db-manual-20260405 -w    # watch status.phase
+# kubectl get backup prod-db-manual-20260405 -w    # watch status.conditions
 ---
 apiVersion: surrealdb.io/v1alpha1
 kind: Backup

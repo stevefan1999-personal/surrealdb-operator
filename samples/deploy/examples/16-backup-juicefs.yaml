@@ -81,7 +81,7 @@ spec:
     port: 8000
 ---
 # Manual Backup CR — triggers a one-shot backup of the cluster's data PVC.
-# Phase transitions: Waiting → InProgress → Active
+# Status transitions: Waiting → InProgress → Active (tracked via status.phase)
 #
 # For RocksDB: operator freezes the Deployment (scale to 0), backs up the PVC
 # via a VolSync ReplicationSource, then restores replicas.
