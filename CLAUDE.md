@@ -122,6 +122,14 @@ just clean              # clean build artifacts
 - RocksDB freeze: scale Deployment to 0, backup PVC, restore replicas
 - VolSync field: `repository` (not `repoSecretRef`) — was a silent failure bug
 
+### JuiceFS S3 Gateway (for backup E2E testing)
+- Deploy via Helm chart `juicefs/juicefs-s3-gateway` (NOT the JuiceFS Operator — overkill for our use case)
+- Image: `juicedata/mount:ce-v1.3.1` (latest CE, multi-arch, published 2025-12-03)
+- SQLite metadata (`sqlite3:///data/meta.db`) + local disk objects (`/var/jfs`) — zero external deps
+- Auth: `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` env vars (set via Helm `secret.accessKey`/`secret.secretKey`)
+- Ports: 9000 (S3 API), 9567 (metrics)
+- Helm chart has no built-in PVC — add `extraVolumes`/`extraVolumeMounts` for persistence
+
 ## Infrastructure on k0s
 | Component | Namespace | Status |
 |-----------|-----------|--------|
@@ -130,6 +138,7 @@ just clean              # clean build artifacts
 | cert-manager | cert-manager | Installed |
 | SonarQube | sonarqube | Installed (NodePort) |
 | SurrealDB Operator | surrealdb-operator-system | Deployed |
+| JuiceFS S3 Gateway | juicefs | Pending (Helm chart) |
 
 ## Architecture
 See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (11 research docs).

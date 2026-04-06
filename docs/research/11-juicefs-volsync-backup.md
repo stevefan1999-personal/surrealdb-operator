@@ -67,24 +67,159 @@ mc ls jfs/
 ## Kubernetes Deployment
 
 ### Option 1: Helm chart (recommended)
+
+The `juicefs-s3-gateway` Helm chart from the official `juicedata/charts` repo is the
+simplest deployment path. Image: `juicedata/mount:ce-v1.3.1` (latest CE release,
+multi-arch: amd64 ~245MB, arm64 ~109MB, published 2025-12-03).
+
 ```bash
 helm repo add juicefs https://juicedata.github.io/charts/
 helm upgrade --install s3-gateway juicefs/juicefs-s3-gateway \
   -n juicefs --create-namespace \
-  -f values.yaml
+  --set image.tag=ce-v1.3.1 \
+  --set secret.name=myjfs \
+  --set secret.metaurl=sqlite3:///data/meta.db \
+  --set secret.storage="" \
+  --set secret.bucket="" \
+  --set secret.accessKey=admin \
+  --set secret.secretKey=12345678
 ```
 
-### Option 2: Raw manifests
-The official deployment (`deploy/juicefs-s3-gateway.yaml`) consists of:
-- **Init container**: runs `juicefs format` to initialize the volume
-- **Main container**: runs `juicefs gateway ${METAURL} ${NODE_IP}:9000`
-- **Service**: exposes ports 9000 (S3 API) and 9567 (metrics)
-- **Secret**: `juicefs-secret` with METAURL, access key, secret key
+#### Helm values.yaml reference (key fields)
 
-### Required infrastructure on k0s
-1. **Redis**: single pod for metadata
-2. **JuiceFS S3 gateway**: deployment + service
-3. **Local storage**: JuiceFS stores data at `/var/jfs` (default for root) on the node
+```yaml
+replicaCount: 1
+
+image:
+  repository: juicedata/mount
+  pullPolicy: IfNotPresent
+  tag: "ce-v1.3.1"           # latest CE release (chart default is ce-v1.2.3)
+
+port: 9000
+metricsPort: 9567
+
+service:
+  type: ClusterIP
+
+resources:
+  limits:
+    cpu: 5000m
+    memory: 5Gi
+  requests:
+    cpu: 1000m
+    memory: 1Gi
+
+secret:
+  enabled: true
+  name: ""                    # JuiceFS volume name
+  metaurl: ""                 # metadata engine URL (e.g. sqlite3:///data/meta.db)
+  storage: ""                 # object storage type (empty = local disk)
+  accessKey: ""               # S3 gateway auth (becomes MINIO_ROOT_USER)
+  secretKey: ""               # S3 gateway auth (becomes MINIO_ROOT_PASSWORD)
+  bucket: ""                  # object storage bucket (empty = local)
+
+formatOptions: ""             # extra juicefs format flags
+options: ""                   # extra juicefs gateway flags
+```
+
+For our SQLite-only setup, `storage` and `bucket` are left empty — JuiceFS defaults
+to local disk at `/var/jfs`. The `metaurl` is `sqlite3:///data/meta.db`.
+
+**Note on PVC**: The Helm chart does **not** create a PVC automatically. For persistent
+SQLite metadata and local object data, add `extraVolumes`/`extraVolumeMounts` pointing
+to a PVC, or use a `hostPath` for k0s testing. Without persistence, data is lost on
+pod restart.
+
+### Option 2: Raw manifests
+
+The official example deployment (`deploy/juicefs-s3-gateway.yaml`) consists of:
+
+```yaml
+# Deployment with init container (format) + main container (gateway)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: juicefs-s3-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: juicefs-s3-gateway
+  template:
+    spec:
+      initContainers:
+        - name: format
+          image: juicedata/mount:ce-v1.3.1
+          command:
+            - sh
+            - -c
+            - juicefs format --storage=${storage} --bucket=${bucket}
+                --access-key=${accesskey} --secret-key=${secretkey}
+                ${metaurl} ${name}
+          envFrom:
+            - secretRef:
+                name: juicefs-secret
+      containers:
+        - name: gateway
+          image: juicedata/mount:ce-v1.3.1
+          command:
+            - sh
+            - -c
+            - juicefs gateway ${METAURL} ${NODE_IP}:9000
+                --metrics=${NODE_IP}:9567
+          env:
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: METAURL
+              valueFrom:
+                secretKeyRef:
+                  name: juicefs-secret
+                  key: metaurl
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: juicefs-secret
+                  key: access-key
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: juicefs-secret
+                  key: secret-key
+          ports:
+            - containerPort: 9000
+            - containerPort: 9567
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: juicefs-s3-gateway
+spec:
+  selector:
+    app.kubernetes.io/name: juicefs-s3-gateway
+  ports:
+    - name: http
+      port: 9000
+    - name: metrics
+      port: 9567
+```
+
+### Why Helm chart over JuiceFS Operator?
+
+The JuiceFS Operator (separate from CSI driver) manages advanced features:
+- **CacheGroup**: distributed cache clusters across nodes
+- **WarmUp**: preload frequently-accessed data into cache
+- **Sync / CronSync**: distributed data sync from external sources
+
+These are **unnecessary for our use case** — we only need a simple S3 endpoint for
+VolSync Restic backups. The Helm chart deploys exactly what we need (format init +
+gateway pod + service) without the overhead of an additional operator CRD set.
+
+### Required infrastructure on k0s (SQLite mode)
+1. **JuiceFS S3 gateway Helm release** — single pod, no external deps
+2. **PVC or hostPath** — for SQLite metadata (`/data/meta.db`) and objects (`/var/jfs`)
+3. **No Redis needed** — SQLite is the metadata engine
 
 ## Integration with VolSync
 
@@ -106,7 +241,7 @@ metadata:
   name: juicefs-restic-repo
 type: Opaque
 stringData:
-  RESTIC_REPOSITORY: s3:http://juicefs-gateway.juicefs:9000/backups
+  RESTIC_REPOSITORY: s3:http://s3-gateway-juicefs-s3-gateway.juicefs:9000/backups
   RESTIC_PASSWORD: restic-encryption-password
   AWS_ACCESS_KEY_ID: admin
   AWS_SECRET_ACCESS_KEY: 12345678
@@ -130,27 +265,30 @@ spec:
 ## E2E Test Plan
 
 ### Setup steps
-1. Create namespace: `kubectl create namespace juicefs`
-2. Create PVC for JuiceFS data (metadata + objects on same volume):
-   ```yaml
-   apiVersion: v1
-   kind: PersistentVolumeClaim
-   metadata:
-     name: juicefs-data
-     namespace: juicefs
-   spec:
-     accessModes: [ReadWriteOnce]
-     resources:
-       requests:
-         storage: 10Gi
+1. Install JuiceFS S3 gateway via Helm:
+   ```bash
+   helm repo add juicefs https://juicedata.github.io/charts/
+   helm upgrade --install s3-gateway juicefs/juicefs-s3-gateway \
+     -n juicefs --create-namespace \
+     --set image.tag=ce-v1.3.1 \
+     --set secret.name=myjfs \
+     --set secret.metaurl=sqlite3:///data/meta.db \
+     --set secret.accessKey=admin \
+     --set secret.secretKey=12345678 \
+     --set resources.requests.cpu=100m \
+     --set resources.requests.memory=128Mi \
+     --set resources.limits.cpu=500m \
+     --set resources.limits.memory=512Mi
    ```
-3. Deploy JuiceFS S3 gateway as a Deployment with init container:
-   - Init: `juicefs format sqlite3:///data/meta.db myjfs` (SQLite metadata + local objects)
-   - Main: `juicefs gateway sqlite3:///data/meta.db 0.0.0.0:9000`
-   - Mount the PVC at `/data` (metadata) and `/var/jfs` (objects)
-   - Env: `MINIO_ROOT_USER=admin`, `MINIO_ROOT_PASSWORD=12345678`
-4. Expose via Service on port 9000
-5. Verify: `kubectl run test --rm -it --image=amazon/aws-cli -- --endpoint-url http://juicefs-gateway.juicefs:9000 s3 ls`
+2. Wait for gateway pod to be ready:
+   ```bash
+   kubectl -n juicefs rollout status deployment/s3-gateway-juicefs-s3-gateway
+   ```
+3. Verify S3 connectivity:
+   ```bash
+   kubectl run s3-test --rm -it --image=amazon/aws-cli -- \
+     --endpoint-url http://s3-gateway-juicefs-s3-gateway.juicefs:9000 s3 ls
+   ```
 
 ### Test flow
 1. Create SurrealDbCluster with RocksDB backend (auto-PVC)
@@ -162,29 +300,22 @@ spec:
 
 ### Cleanup
 - Delete Backup, BackupDestination, SurrealDbCluster
-- Delete JuiceFS gateway deployment + PVC
-
-## JuiceFS Operator (Advanced)
-
-The JuiceFS Operator (separate from CSI driver) manages:
-- **CacheGroup**: distributed cache clusters across nodes
-- **WarmUp**: preload frequently-accessed data into cache
-- **Sync / CronSync**: distributed data sync from external sources
-
-For our E2E test, the **S3 gateway alone** is sufficient. The operator would add
-value for multi-node production deployments with cache coordination.
+- `helm uninstall s3-gateway -n juicefs`
+- `kubectl delete namespace juicefs`
 
 ## Key Limitations
 
 1. **Local disk storage is single-node only** — fine for k0s testing, not for production
-2. **SQLite metadata can't be shared** — Redis is required
+2. **SQLite metadata can't be shared** — Redis is required for multi-node
 3. **S3 gateway is not production-grade** — for real backups, use actual S3/Azure/GCS
 4. **No encryption at rest** by default — Restic encrypts data before sending
+5. **Helm chart has no built-in PVC** — must add extraVolumes for persistence across restarts
 
 ## Sources
 
 - https://juicefs.com/docs/community/guide/gateway
-- https://juicefs.com/docs/csi/guide/juicefs-operator/
+- https://github.com/juicedata/charts/blob/main/charts/juicefs-s3-gateway/values.yaml
+- https://raw.githubusercontent.com/juicedata/juicefs/main/deploy/juicefs-s3-gateway.yaml
+- https://hub.docker.com/r/juicedata/mount/tags (latest CE: `ce-v1.3.1`)
 - https://juicefs.com/docs/community/reference/how_to_set_up_object_storage/
-- https://github.com/juicedata/juicefs/blob/main/deploy/juicefs-s3-gateway.yaml
 - https://volsync.readthedocs.io/en/latest/usage/restic/
