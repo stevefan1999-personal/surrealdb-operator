@@ -16,6 +16,7 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(BackupDestination), Verbs = RbacVerb.Get)]
 [EntityRbac(typeof(SurrealDbCluster), Verbs = RbacVerb.Get)]
 [EntityRbac(typeof(V1Deployment), Verbs = RbacVerb.Get | RbacVerb.Update)]
+[EntityRbac(typeof(V1PersistentVolumeClaim), Verbs = RbacVerb.List)]
 [EntityRbac(typeof(ReplicationSource), Verbs = RbacVerb.All)]
 public class BackupController(
   IKubernetesClient client,
@@ -146,12 +147,16 @@ public class BackupController(
     Backup entity, SurrealDbCluster cluster, BackupDestination destination, string? ns, CancellationToken ct)
   {
     var tidbClusterName = TikvReconciler.GetTiKVGroupName(cluster.Metadata.Name);
-    var replicas = cluster.Spec.Storage.Tikv?.TikvReplicas ?? 3;
-    for (var i = 0; i < replicas; i++)
+    // TiDB Operator v2 uses random pod suffixes rather than StatefulSet ordinals, so we
+    // cannot construct PVC names by index. Discover them by label instead.
+    var pvcs = await client.ListAsync<V1PersistentVolumeClaim>(
+      ns,
+      labelSelector: $"pingcap.com/component=tikv,pingcap.com/cluster={tidbClusterName},pingcap.com/volume-name=data",
+      cancellationToken: ct);
+    for (var i = 0; i < pvcs.Count; i++)
     {
-      var pvcName = $"storage-{tidbClusterName}-tikv-{i}";
       var rsName = $"{entity.Metadata.Name}-{i}";
-      await EnsureReplicationSourceAsync(entity, rsName, pvcName, destination, ns, ct);
+      await EnsureReplicationSourceAsync(entity, rsName, pvcs[i].Metadata.Name, destination, ns, ct);
     }
   }
 
