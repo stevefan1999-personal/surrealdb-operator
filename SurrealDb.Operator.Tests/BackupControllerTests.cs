@@ -200,7 +200,6 @@ public class BackupControllerTests
   [Test]
   public async Task ReconcileAsync_Waiting_CreatesPerPvcReplicationSources_WhenTikvBackend()
   {
-    // GetTidbClusterName("my-cluster") = "my-cluster-tikv"
     var backup = MakeBackup(clusterName: "my-cluster");
     var cluster = MakeCluster(name: "my-cluster", backend: StorageBackend.TiKV, tikvReplicas: 2);
     var destination = MakeReadyDestination();
@@ -213,6 +212,14 @@ public class BackupControllerTests
     _client.GetAsync<ReplicationSource>(
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((ReplicationSource?)null);
+    // TiKV PVCs are discovered by label selector (TiDB Operator v2 uses random pod suffixes)
+    _client.ListAsync<V1PersistentVolumeClaim>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<V1PersistentVolumeClaim>
+      {
+        new() { Metadata = new V1ObjectMeta { Name = "storage-my-cluster-tikv-tikv-0" } },
+        new() { Metadata = new V1ObjectMeta { Name = "storage-my-cluster-tikv-tikv-1" } },
+      });
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
@@ -362,6 +369,20 @@ public class BackupControllerTests
 
   // ─── Active phase ─────────────────────────────────────────────────────────
 
+  private void SetupVerifiedReplicationSource(string backupName)
+  {
+    _client.ListAsync<ReplicationSource>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<ReplicationSource>
+      {
+        new()
+        {
+          Metadata = new V1ObjectMeta { Name = backupName },
+          Status = new ReplicationSource.ReplicationSourceStatus { LastManualSync = backupName },
+        },
+      });
+  }
+
   [Test]
   public async Task ReconcileAsync_Active_TransitionsToExpired_WhenExpiresAtInPast()
   {
@@ -375,7 +396,8 @@ public class BackupControllerTests
   [Test]
   public async Task ReconcileAsync_Active_StaysActive_WhenExpiresAtInFuture()
   {
-    var backup = MakeBackup(phase: BackupPhase.Active, expiresAt: DateTime.UtcNow.AddDays(7));
+    var backup = MakeBackup(name: "test-backup", phase: BackupPhase.Active, expiresAt: DateTime.UtcNow.AddDays(7));
+    SetupVerifiedReplicationSource("test-backup");
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
@@ -385,7 +407,8 @@ public class BackupControllerTests
   [Test]
   public async Task ReconcileAsync_Active_StaysActive_WhenNoExpiresAt()
   {
-    var backup = MakeBackup(phase: BackupPhase.Active, expiresAt: null);
+    var backup = MakeBackup(name: "test-backup", phase: BackupPhase.Active, expiresAt: null);
+    SetupVerifiedReplicationSource("test-backup");
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
@@ -395,7 +418,8 @@ public class BackupControllerTests
   [Test]
   public async Task ReconcileAsync_Active_RequeuesAfterFiveMinutes()
   {
-    var backup = MakeBackup(phase: BackupPhase.Active);
+    var backup = MakeBackup(name: "test-backup", phase: BackupPhase.Active);
+    SetupVerifiedReplicationSource("test-backup");
 
     var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
 
