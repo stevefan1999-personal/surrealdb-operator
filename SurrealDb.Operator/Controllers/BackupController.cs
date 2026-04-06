@@ -189,6 +189,7 @@ public class BackupController(
       spec.Restic = new ReplicationSource.ResticSpec
       {
         Repository = destination.Spec.Restic.RepositorySecretRef?.Name,
+        CopyMethod = "Direct",
         PruneIntervalDays = destination.Spec.Restic.PruneIntervalDays,
       };
     }
@@ -198,6 +199,7 @@ public class BackupController(
       {
         RcloneConfig = destination.Spec.Rclone.RcloneConfigSecretRef?.Name,
         RcloneDestPath = destination.Spec.Rclone.DestinationPath,
+        CopyMethod = "Direct",
       };
     }
 

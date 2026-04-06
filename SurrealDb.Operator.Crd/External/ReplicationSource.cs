@@ -50,6 +50,10 @@ public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSourc
     /// <summary>Name of the Secret containing Restic repository config (RESTIC_REPOSITORY, etc.).</summary>
     public string? Repository { get; set; }
 
+    /// <summary>How the source PVC data is made available to the mover.
+    /// Required by VolSync — one of: Direct, None, Clone, Snapshot.</summary>
+    public string? CopyMethod { get; set; }
+
     /// <summary>StorageClassName used for the Restic cache volume.</summary>
     public string? CacheStorageClassName { get; set; }
 
@@ -79,6 +83,10 @@ public partial class ReplicationSource : CustomKubernetesEntity<ReplicationSourc
 
     /// <summary>Section name in rclone.conf identifying the remote.</summary>
     public string? RcloneConfigSection { get; set; }
+
+    /// <summary>How the source PVC data is made available to the mover.
+    /// Required by VolSync — one of: Direct, None, Clone, Snapshot.</summary>
+    public string? CopyMethod { get; set; }
   }
 
   public class ReplicationSourceStatus
