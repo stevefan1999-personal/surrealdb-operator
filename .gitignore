@@ -39,3 +39,4 @@ Thumbs.db
 
 ## CRD generation temp dir
 deploy/crds/generated/
+generated/
