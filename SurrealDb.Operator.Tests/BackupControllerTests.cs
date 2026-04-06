@@ -30,10 +30,14 @@ public class BackupControllerTests
     string ns = "default",
     string clusterName = "my-cluster",
     string destName = "my-dest",
-    BackupPhase phase = BackupPhase.Waiting,
+    bool synchronizing = false,
+    bool complete = false,
+    bool failed = false,
+    bool expired = false,
     DateTime? startedAt = null,
     DateTime? expiresAt = null)
-    => new()
+  {
+    var backup = new Backup
     {
       ApiVersion = "surrealdb.io/v1alpha1",
       Kind = "Backup",
@@ -51,10 +55,31 @@ public class BackupControllerTests
       },
       Status = new Backup.BackupStatus
       {
-        Phase = phase,
         StartedAt = startedAt,
       },
     };
+    if (synchronizing) SetCondition(backup, Backup.ConditionType.Synchronizing, "True", "BackupStarted", "Backup is in progress");
+    if (complete)      SetCondition(backup, Backup.ConditionType.Complete,      "True", "BackupComplete", "Backup completed successfully");
+    if (failed)        SetCondition(backup, Backup.ConditionType.Failed,        "True", "BackupFailed", "error");
+    if (expired)       SetCondition(backup, Backup.ConditionType.Expired,       "True", "BackupExpired", "Backup has expired");
+    return backup;
+  }
+
+  private static bool HasCondition(Backup backup, string type, string status) =>
+    backup.Status.Conditions?.Any(c => c.Type == type && c.Status == status) == true;
+
+  private static void SetCondition(Backup backup, string type, string status, string reason, string message)
+  {
+    backup.Status.Conditions ??= [];
+    var idx = backup.Status.Conditions.FindIndex(c => c.Type == type);
+    var condition = new V1Condition
+    {
+      Type = type, Status = status, Reason = reason, Message = message,
+      LastTransitionTime = DateTime.UtcNow,
+    };
+    if (idx >= 0) backup.Status.Conditions[idx] = condition;
+    else backup.Status.Conditions.Add(condition);
+  }
 
   private static SurrealDbCluster MakeCluster(
     string name = "my-cluster",
@@ -120,7 +145,7 @@ public class BackupControllerTests
       });
   }
 
-  // ─── Waiting phase ────────────────────────────────────────────────────────
+  // ─── Waiting state ────────────────────────────────────────────────────────
 
   [Test]
   public async Task ReconcileAsync_Waiting_FailsWithMessage_WhenDestinationNotFound()
@@ -131,7 +156,7 @@ public class BackupControllerTests
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Failed);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("not found");
   }
 
@@ -147,7 +172,7 @@ public class BackupControllerTests
     var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
 
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromSeconds(30));
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Waiting);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsFalse();
   }
 
   [Test]
@@ -163,7 +188,7 @@ public class BackupControllerTests
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Failed);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("memory");
   }
 
@@ -277,7 +302,7 @@ public class BackupControllerTests
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Failed);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("VolSync");
   }
 
@@ -296,12 +321,12 @@ public class BackupControllerTests
       Arg.Any<CancellationToken>());
   }
 
-  // ─── InProgress phase ─────────────────────────────────────────────────────
+  // ─── Synchronizing state ──────────────────────────────────────────────────
 
   [Test]
-  public async Task ReconcileAsync_InProgress_TransitionsToActive_WhenAllReplicationSourcesComplete()
+  public async Task ReconcileAsync_Synchronizing_TransitionsToComplete_WhenAllReplicationSourcesComplete()
   {
-    var backup = MakeBackup(phase: BackupPhase.InProgress, startedAt: DateTime.UtcNow.AddMinutes(-5));
+    var backup = MakeBackup(synchronizing: true, startedAt: DateTime.UtcNow.AddMinutes(-5));
     var rs = new ReplicationSource
     {
       Metadata = new V1ObjectMeta { Name = "test-backup" },
@@ -316,14 +341,14 @@ public class BackupControllerTests
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Active);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
     await Assert.That(backup.Status.CompletedAt).IsNotNull();
   }
 
   [Test]
-  public async Task ReconcileAsync_InProgress_RequeuesShort_WhenReplicationSourcesIncomplete()
+  public async Task ReconcileAsync_Synchronizing_RequeuesShort_WhenReplicationSourcesIncomplete()
   {
-    var backup = MakeBackup(phase: BackupPhase.InProgress, startedAt: DateTime.UtcNow.AddMinutes(-5));
+    var backup = MakeBackup(synchronizing: true, startedAt: DateTime.UtcNow.AddMinutes(-5));
     var rs = new ReplicationSource
     {
       Metadata = new V1ObjectMeta { Name = "test-backup" },
@@ -335,14 +360,14 @@ public class BackupControllerTests
 
     var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.InProgress);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsFalse();
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromSeconds(30));
   }
 
   [Test]
-  public async Task ReconcileAsync_InProgress_RequeuesShort_WhenNoReplicationSourcesYet()
+  public async Task ReconcileAsync_Synchronizing_RequeuesShort_WhenNoReplicationSourcesYet()
   {
-    var backup = MakeBackup(phase: BackupPhase.InProgress, startedAt: DateTime.UtcNow.AddMinutes(-1));
+    var backup = MakeBackup(synchronizing: true, startedAt: DateTime.UtcNow.AddMinutes(-1));
     _client.ListAsync<ReplicationSource>(
       Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(new List<ReplicationSource>());
@@ -353,21 +378,20 @@ public class BackupControllerTests
   }
 
   [Test]
-  public async Task ReconcileAsync_InProgress_FailsWithTimeoutMessage_WhenExceedsSixtyMinutes()
+  public async Task ReconcileAsync_Synchronizing_FailsWithTimeoutMessage_WhenExceedsSixtyMinutes()
   {
-    var backup = MakeBackup(phase: BackupPhase.InProgress,
-      startedAt: DateTime.UtcNow.AddHours(-2));
+    var backup = MakeBackup(synchronizing: true, startedAt: DateTime.UtcNow.AddHours(-2));
     _client.GetAsync<SurrealDbCluster>(
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((SurrealDbCluster?)null);
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Failed);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("timed out");
   }
 
-  // ─── Active phase ─────────────────────────────────────────────────────────
+  // ─── Complete state ───────────────────────────────────────────────────────
 
   private void SetupVerifiedReplicationSource(string backupName)
   {
@@ -384,41 +408,43 @@ public class BackupControllerTests
   }
 
   [Test]
-  public async Task ReconcileAsync_Active_TransitionsToExpired_WhenExpiresAtInPast()
+  public async Task ReconcileAsync_Complete_TransitionsToExpired_WhenExpiresAtInPast()
   {
-    var backup = MakeBackup(phase: BackupPhase.Active, expiresAt: DateTime.UtcNow.AddHours(-1));
+    var backup = MakeBackup(complete: true, expiresAt: DateTime.UtcNow.AddHours(-1));
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Expired);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Expired, "True")).IsTrue();
   }
 
   [Test]
-  public async Task ReconcileAsync_Active_StaysActive_WhenExpiresAtInFuture()
+  public async Task ReconcileAsync_Complete_StaysComplete_WhenExpiresAtInFuture()
   {
-    var backup = MakeBackup(name: "test-backup", phase: BackupPhase.Active, expiresAt: DateTime.UtcNow.AddDays(7));
+    var backup = MakeBackup(name: "test-backup", complete: true, expiresAt: DateTime.UtcNow.AddDays(7));
     SetupVerifiedReplicationSource("test-backup");
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Active);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Expired, "True")).IsFalse();
   }
 
   [Test]
-  public async Task ReconcileAsync_Active_StaysActive_WhenNoExpiresAt()
+  public async Task ReconcileAsync_Complete_StaysComplete_WhenNoExpiresAt()
   {
-    var backup = MakeBackup(name: "test-backup", phase: BackupPhase.Active, expiresAt: null);
+    var backup = MakeBackup(name: "test-backup", complete: true, expiresAt: null);
     SetupVerifiedReplicationSource("test-backup");
 
     await _controller.ReconcileAsync(backup, CancellationToken.None);
 
-    await Assert.That(backup.Status.Phase).IsEqualTo(BackupPhase.Active);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Expired, "True")).IsFalse();
   }
 
   [Test]
-  public async Task ReconcileAsync_Active_RequeuesAfterFiveMinutes()
+  public async Task ReconcileAsync_Complete_RequeuesAfterFiveMinutes()
   {
-    var backup = MakeBackup(name: "test-backup", phase: BackupPhase.Active);
+    var backup = MakeBackup(name: "test-backup", complete: true);
     SetupVerifiedReplicationSource("test-backup");
 
     var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
