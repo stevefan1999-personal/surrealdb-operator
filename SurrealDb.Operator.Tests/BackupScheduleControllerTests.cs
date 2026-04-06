@@ -52,6 +52,7 @@ public class BackupScheduleControllerTests
       },
     };
 
+  // "Active" = Complete=True, no Expired condition.
   private static Backup MakeActiveBackup(
     string name,
     string ns = "default",
@@ -71,9 +72,23 @@ public class BackupScheduleControllerTests
         DestinationRef = new Backup.ResourceRef { Name = "my-dest" },
         ExpiresAt = expiresAt,
       },
-      Status = new Backup.BackupStatus { Phase = BackupPhase.Active },
+      Status = new Backup.BackupStatus
+      {
+        Conditions =
+        [
+          new V1Condition
+          {
+            Type = Backup.ConditionType.Complete,
+            Status = "True",
+            Reason = "BackupComplete",
+            Message = "Backup completed successfully",
+            LastTransitionTime = DateTime.UtcNow,
+          },
+        ],
+      },
     };
 
+  // "Expired" = Complete=True + Expired=True.
   private static Backup MakeExpiredBackup(
     string name,
     string ns = "default",
@@ -91,7 +106,28 @@ public class BackupScheduleControllerTests
         ClusterRef = new Backup.ResourceRef { Name = "my-cluster" },
         DestinationRef = new Backup.ResourceRef { Name = "my-dest" },
       },
-      Status = new Backup.BackupStatus { Phase = BackupPhase.Expired },
+      Status = new Backup.BackupStatus
+      {
+        Conditions =
+        [
+          new V1Condition
+          {
+            Type = Backup.ConditionType.Complete,
+            Status = "True",
+            Reason = "BackupComplete",
+            Message = "Backup completed successfully",
+            LastTransitionTime = DateTime.UtcNow,
+          },
+          new V1Condition
+          {
+            Type = Backup.ConditionType.Expired,
+            Status = "True",
+            Reason = "BackupExpired",
+            Message = "Backup has expired",
+            LastTransitionTime = DateTime.UtcNow,
+          },
+        ],
+      },
     };
 
   private void SetupEmptyBackupList() =>
@@ -240,7 +276,9 @@ public class BackupScheduleControllerTests
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
     await _client.Received().UpdateStatusAsync(
-      Arg.Is<Backup>(b => b.Metadata.Name == "stale-backup" && b.Status.Phase == BackupPhase.Expired),
+      Arg.Is<Backup>(b =>
+        b.Metadata.Name == "stale-backup" &&
+        b.Status.Conditions!.Any(c => c.Type == Backup.ConditionType.Expired && c.Status == "True")),
       Arg.Any<CancellationToken>());
   }
 
@@ -257,15 +295,19 @@ public class BackupScheduleControllerTests
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
     await _client.Received().UpdateStatusAsync(
-      Arg.Is<Backup>(b => b.Metadata.Name == "backup-old" && b.Status.Phase == BackupPhase.Expired),
+      Arg.Is<Backup>(b =>
+        b.Metadata.Name == "backup-old" &&
+        b.Status.Conditions!.Any(c => c.Type == Backup.ConditionType.Expired && c.Status == "True")),
       Arg.Any<CancellationToken>());
     await _client.DidNotReceive().UpdateStatusAsync(
-      Arg.Is<Backup>(b => b.Metadata.Name == "backup-new" && b.Status.Phase == BackupPhase.Expired),
+      Arg.Is<Backup>(b =>
+        b.Metadata.Name == "backup-new" &&
+        b.Status.Conditions!.Any(c => c.Type == Backup.ConditionType.Expired && c.Status == "True")),
       Arg.Any<CancellationToken>());
   }
 
   [Test]
-  public async Task ReconcileAsync_DeletesNonExistentBackups()
+  public async Task ReconcileAsync_DeletesDataMissingBackups()
   {
     var schedule = MakeSchedule();
     var ghost = new Backup
@@ -276,7 +318,20 @@ public class BackupScheduleControllerTests
         ClusterRef = new Backup.ResourceRef { Name = "my-cluster" },
         DestinationRef = new Backup.ResourceRef { Name = "my-dest" },
       },
-      Status = new Backup.BackupStatus { Phase = BackupPhase.NonExistent },
+      Status = new Backup.BackupStatus
+      {
+        Conditions =
+        [
+          new V1Condition
+          {
+            Type = Backup.ConditionType.DataVerified,
+            Status = "False",
+            Reason = "SnapshotNotFound",
+            Message = "No ReplicationSource found",
+            LastTransitionTime = DateTime.UtcNow,
+          },
+        ],
+      },
     };
     _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(new List<Backup> { ghost });
