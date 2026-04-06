@@ -166,11 +166,10 @@ public class SurrealDbClusterTests
   // ── Status types ─────────────────────────────────────────────────────
 
   [Test]
-  public async Task SurrealDbClusterStatus_DefaultsPhaseToPending()
+  public async Task SurrealDbClusterStatus_DefaultsConditionsToNull()
   {
     var status = new SurrealDbCluster.SurrealDbClusterStatus();
 
-    await Assert.That(status.Phase).IsEqualTo(ClusterPhase.Pending);
     await Assert.That(status.Tikv).IsNull();
     await Assert.That(status.Conditions).IsNull();
   }
@@ -180,16 +179,14 @@ public class SurrealDbClusterTests
   {
     var status = new SurrealDbCluster.SurrealDbClusterStatus
     {
-      Phase = ClusterPhase.Running,
       Conditions =
       [
-        new() { Type = "Ready",         Status = "True",  Reason = "AllComponentsReady" },
-        new() { Type = "TiKVReady",     Status = "True",  Reason = "TiKVHealthy" },
-        new() { Type = "BackupHealthy", Status = "True",  Reason = "BackupSucceeded" },
+        new() { Type = "Ready",           Status = "True",  Reason = "AllReplicasReady" },
+        new() { Type = "Progressing",     Status = "False", Reason = "NewReplicaSetAvailable" },
+        new() { Type = "SurrealDBHealthy", Status = "True",  Reason = "HealthCheckPassed" },
       ]
     };
 
-    await Assert.That(status.Phase).IsEqualTo(ClusterPhase.Running);
     await Assert.That(status.Conditions).HasCount().EqualTo(3);
     await Assert.That(status.Conditions!.Single(c => c.Type == "Ready").Status).IsEqualTo("True");
   }
@@ -203,23 +200,12 @@ public class SurrealDbClusterTests
     await Assert.That(status.TikvReady).IsFalse();
     await Assert.That(status.PdReplicas).IsEqualTo(0);
     await Assert.That(status.TikvReplicas).IsEqualTo(0);
+    await Assert.That(status.ClusterId).IsNull();
+    await Assert.That(status.PdEndpoint).IsNull();
+    await Assert.That(status.ClusterConditions).IsNull();
   }
 
   // ── Enum values ──────────────────────────────────────────────────────
-
-  [Test]
-  public async Task ClusterPhase_HasAllExpectedValues()
-  {
-    var values = Enum.GetValues<ClusterPhase>();
-    await Assert.That(values).HasCount().EqualTo(7);
-    await Assert.That(values).Contains(ClusterPhase.Pending);
-    await Assert.That(values).Contains(ClusterPhase.Provisioning);
-    await Assert.That(values).Contains(ClusterPhase.Running);
-    await Assert.That(values).Contains(ClusterPhase.Scaling);
-    await Assert.That(values).Contains(ClusterPhase.Upgrading);
-    await Assert.That(values).Contains(ClusterPhase.Failed);
-    await Assert.That(values).Contains(ClusterPhase.Deleting);
-  }
 
   [Test]
   public async Task StorageBackend_HasAllExpectedValues()
