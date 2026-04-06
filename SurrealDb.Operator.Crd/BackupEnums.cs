@@ -14,17 +14,17 @@ public enum BackupMethod
 [JsonConverter(typeof(JsonStringEnumConverter<BackupPhase>))]
 public enum BackupPhase
 {
-  [JsonStringEnumMemberName("waiting")]
+  [JsonStringEnumMemberName("Waiting")]
   Waiting,
-  [JsonStringEnumMemberName("inProgress")]
+  [JsonStringEnumMemberName("InProgress")]
   InProgress,
-  [JsonStringEnumMemberName("active")]
+  [JsonStringEnumMemberName("Active")]
   Active,
-  [JsonStringEnumMemberName("failed")]
+  [JsonStringEnumMemberName("Failed")]
   Failed,
-  [JsonStringEnumMemberName("expired")]
+  [JsonStringEnumMemberName("Expired")]
   Expired,
-  [JsonStringEnumMemberName("nonExistent")]
+  [JsonStringEnumMemberName("NonExistent")]
   NonExistent,
 }
 
