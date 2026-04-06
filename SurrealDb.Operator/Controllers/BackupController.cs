@@ -284,9 +284,62 @@ public class BackupController(
       entity.Status.Phase = BackupPhase.Expired;
       entity.Status.Message = "Backup has expired";
       await client.UpdateStatusAsync(entity, ct);
+      return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
     }
 
+    await VerifyBackupDataAsync(entity, ns, ct);
     return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+  }
+
+  /// <summary>
+  /// Probes whether the owned ReplicationSources still exist and carry a valid
+  /// lastManualSync token. Sets <see cref="Backup.ConditionType.DataVerified"/>
+  /// accordingly. If no RS is found, the backup data may have been deleted
+  /// externally and the phase is transitioned to <see cref="BackupPhase.NonExistent"/>.
+  /// </summary>
+  private async Task VerifyBackupDataAsync(Backup entity, string? ns, CancellationToken ct)
+  {
+    IList<ReplicationSource> sources;
+    try
+    {
+      sources = await client.ListAsync<ReplicationSource>(
+        ns,
+        labelSelector: $"{BackupLabel}={entity.Metadata.Name}",
+        cancellationToken: ct);
+    }
+    catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+    {
+      SetCondition(entity, Backup.ConditionType.DataVerified, "False", "SnapshotNotFound",
+        "VolSync CRDs are not installed; cannot verify backup data");
+      await client.UpdateStatusAsync(entity, ct);
+      return;
+    }
+
+    if (sources.Count == 0)
+    {
+      logger.LogWarning(
+        "Backup {Namespace}/{Name}: no ReplicationSources found — data may have been deleted externally",
+        ns, entity.Metadata.Name);
+      SetCondition(entity, Backup.ConditionType.DataVerified, "False", "SnapshotNotFound",
+        "No ReplicationSource found for this backup; data may have been deleted externally");
+      entity.Status.Phase = BackupPhase.NonExistent;
+      entity.Status.Message = "Backup data not found in repository";
+      await client.UpdateStatusAsync(entity, ct);
+      return;
+    }
+
+    var allVerified = sources.All(rs => rs.Status?.LastManualSync == entity.Metadata.Name);
+    if (!allVerified)
+    {
+      SetCondition(entity, Backup.ConditionType.DataVerified, "False", "SnapshotNotFound",
+        "One or more ReplicationSources do not have a valid sync record for this backup");
+      await client.UpdateStatusAsync(entity, ct);
+      return;
+    }
+
+    SetCondition(entity, Backup.ConditionType.DataVerified, "True", "SnapshotExists",
+      "All ReplicationSources carry a valid sync record confirming data is present");
+    await client.UpdateStatusAsync(entity, ct);
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -301,6 +354,25 @@ public class BackupController(
     entity.Status.CompletedAt ??= DateTime.UtcNow;
     await client.UpdateStatusAsync(entity, ct);
     return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+  }
+
+  private static void SetCondition(
+    Backup entity, string type, string status, string reason, string message)
+  {
+    entity.Status.Conditions ??= [];
+    var idx = entity.Status.Conditions.FindIndex(c => c.Type == type);
+    var condition = new V1Condition
+    {
+      Type = type,
+      Status = status,
+      Reason = reason,
+      Message = message,
+      LastTransitionTime = DateTime.UtcNow,
+    };
+    if (idx >= 0)
+      entity.Status.Conditions[idx] = condition;
+    else
+      entity.Status.Conditions.Add(condition);
   }
 
   private static V1OwnerReference CreateOwnerReference(Backup entity) =>
