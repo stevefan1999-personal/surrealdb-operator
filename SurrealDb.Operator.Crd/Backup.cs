@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Newtonsoft.Json;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
@@ -36,24 +38,31 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
   public class BackupStatus
   {
     /// <summary>When the backup operation started (ISO 8601).</summary>
+    [JsonPropertyName("startedAt")]
     public DateTime? StartedAt { get; set; }
 
     /// <summary>When the backup operation completed (ISO 8601).</summary>
+    [JsonPropertyName("completedAt")]
     public DateTime? CompletedAt { get; set; }
 
     /// <summary>Size of the backup data at the destination in bytes.</summary>
+    [JsonPropertyName("sizeBytes")]
     public long? SizeBytes { get; set; }
 
     /// <summary>Restic snapshot ID or rclone path suffix identifying this backup in the repository.</summary>
+    [JsonPropertyName("snapshotId")]
     public string? SnapshotId { get; set; }
 
     /// <summary>Human-readable message describing the current phase or last error.</summary>
+    [JsonPropertyName("message")]
     public string? Message { get; set; }
 
     /// <summary>
     /// Standard Kubernetes status conditions for this backup.
     /// Expected condition types are defined in <see cref="ConditionType"/>.
     /// </summary>
+    [JsonPropertyName("conditions")]
+    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 

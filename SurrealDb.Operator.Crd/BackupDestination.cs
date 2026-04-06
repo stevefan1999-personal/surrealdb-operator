@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Newtonsoft.Json;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
@@ -58,6 +60,8 @@ public partial class BackupDestination : CustomKubernetesEntity<BackupDestinatio
     public string? LastValidated { get; set; }
 
     /// <summary>Standard Kubernetes status conditions.</summary>
+    [JsonPropertyName("conditions")]
+    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 }

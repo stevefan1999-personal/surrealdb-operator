@@ -17,6 +17,9 @@
     <PackageVersion Include="TUnit" Version="1.0.0" />
     <PackageVersion Include="NSubstitute" Version="5.3.0" />
 
+    <!-- JSON (Newtonsoft — needed to set JsonProperty names for KubeOps entity status fields) -->
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+
     <!-- Cron expression parsing -->
     <PackageVersion Include="Cronos" Version="0.8.4" />
 

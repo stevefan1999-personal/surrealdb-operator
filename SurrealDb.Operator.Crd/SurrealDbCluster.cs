@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Newtonsoft.Json;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
@@ -241,6 +243,8 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     public AuthStatus? Auth { get; set; }
 
     /// <summary>Standard Kubernetes status conditions (Ready, Progressing, Degraded).</summary>
+    [JsonPropertyName("conditions")]
+    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 
@@ -283,6 +287,8 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     public string? PdEndpoint { get; set; }
 
     /// <summary>Conditions propagated from the upstream Cluster CR status (Available, Progressing, Suspended).</summary>
+    [JsonPropertyName("clusterConditions")]
+    [JsonProperty("clusterConditions")]
     public List<V1Condition>? ClusterConditions { get; set; }
   }
 

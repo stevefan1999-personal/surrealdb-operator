@@ -1,6 +1,8 @@
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
+using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace SurrealDb.Operator.Crd;
 
@@ -84,6 +86,8 @@ public partial class BackupSchedule : CustomKubernetesEntity<BackupSchedule.Back
     public int ExpiredBackups { get; set; }
 
     /// <summary>Standard Kubernetes status conditions.</summary>
+    [JsonPropertyName("conditions")]
+    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 }
