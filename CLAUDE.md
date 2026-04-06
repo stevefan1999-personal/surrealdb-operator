@@ -1,71 +1,150 @@
 # SurrealDB Operator
 
 ## Project Overview
-A Kubernetes operator for managing SurrealDB clusters, built with KubeOps (.NET).
-Manages SurrealDB deployment, TiKV storage backend, scaling, and automated VolSync backups.
+A Kubernetes operator for managing SurrealDB clusters, built with KubeOps (.NET 10).
+Manages SurrealDB deployment, TiKV storage backend (via TiDB Operator v2), TLS (via cert-manager),
+automated backups (via VolSync), and auto-generated auth secrets.
 
 ## Tech Stack
-- **.NET 10.0** with KubeOps 10.3.2
+- **.NET 10.0** with KubeOps 10.3.2 + KubeOps.Operator.Web (webhooks)
 - **Solution format**: slnx (new XML-based)
 - **Package management**: Central Package Management via Directory.Packages.props
 - **Container publishing**: `dotnet publish` with EnableSdkContainerSupport (no Dockerfile)
 - **Testing**: TUnit 1.0.0 + NSubstitute
+- **Code quality**: SonarQube + dotnet-sonarscanner + .editorconfig
+- **SurrealDB SDK**: surrealdb.net git submodule (main branch, v3 compatible)
 
 ## Project Structure
 ```
-SurrealDb.Operator.Crd/    → CRD entity definitions (class library)
-SurrealDb.Operator/         → Operator binary (controllers, finalizers, Program.cs)
-SurrealDb.Operator.Tests/   → Unit + integration tests for operator
-SurrealDb.Operator.Crd.Tests/ → CRD validation tests
-deploy/                     → Kubernetes manifests (kustomize)
-docs/research/             → Research findings
+SurrealDb.Operator.Crd/       → CRD entity definitions
+  External/                   →   TikvCluster, TikvPDGroup, TikvTiKVGroup (TiDB v2)
+                              →   ReplicationSource (VolSync), Certificate (cert-manager)
+SurrealDb.Operator/           → Operator binary
+  Controllers/                →   SurrealDbCluster, Backup, BackupDestination, BackupSchedule
+  Extensions/                 →   TikvReconciler, TlsReconciler, BackupReconciler, KubernetesExtensions
+  Webhooks/                   →   Validation webhooks for all CRDs
+  Finalizers/                 →   SurrealDbClusterFinalizer
+SurrealDb.Operator.Tests/     → Unit + integration tests
+  Integration/                →   K0sOperatorFixture, per-backend test classes
+SurrealDb.Operator.Crd.Tests/ → CRD default/validation tests
+samples/                      → Demo apps (Console CRUD, Web API) + deploy manifests + examples
+surrealdb.net/                → Git submodule: SurrealDB .NET SDK (main branch, v3)
+deploy/                       → Kustomize manifests (base/production/local) + CRDs
+docs/                         → Research (11 docs), architecture, design
 ```
 
+## Quick Reference (Justfile)
+```bash
+just                    # list all recipes
+just build              # dotnet build
+just test               # all tests (unit + integration)
+just test-unit          # CRD tests only
+just test-operator      # operator tests (needs k0s)
+just run                # run operator locally against k0s
+just gen-crds           # regenerate CRD YAML from code (filters external stubs)
+just publish <tag>      # build + push container image
+just publish-all <tag>  # operator + both demo apps
+just deploy-crds        # apply CRDs to cluster
+just deploy             # deploy operator via kustomize
+just deploy-samples     # deploy sample apps + SurrealDbCluster CR
+just demo               # run console demo app
+just sonar              # full SonarQube analysis
+just clean              # clean build artifacts
+```
+
+## CRDs Managed by This Operator
+| CRD | Group | Purpose |
+|-----|-------|---------|
+| SurrealDbCluster | surrealdb.io | Root CR for a SurrealDB deployment |
+| BackupDestination | surrealdb.io | WHERE: Restic or Rclone backup target |
+| Backup | surrealdb.io | WHAT: single backup with lifecycle |
+| BackupSchedule | surrealdb.io | WHEN: cron schedule + retention + GC |
+
+## External CRD Stubs (not managed, just referenced)
+| Stub | Group | Owner |
+|------|-------|-------|
+| TikvCluster (Cluster) | core.pingcap.com | TiDB Operator v2 |
+| TikvPDGroup (PDGroup) | core.pingcap.com | TiDB Operator v2 |
+| TikvTiKVGroup (TiKVGroup) | core.pingcap.com | TiDB Operator v2 |
+| ReplicationSource | volsync.backube | VolSync |
+| Certificate | cert-manager.io | cert-manager |
+
 ## Conventions
-- Follow KubeOps patterns from mckube reference project
-- CRDs use `[KubernetesEntity]` attribute with group `surrealdb.io`, apiVersion `v1alpha1`
-  - **Important:** `[KubernetesEntity]` lives in `k8s.Models` (KubernetesClient.dll), NOT in `KubeOps.Abstractions` — every new entity file must have `using k8s.Models;` even if it uses no `V1*` types
-- Controllers implement `IEntityController<T>` with `ReconcileAsync`/`DeletedAsync`
-- All managed resources carry owner references for cascading delete
-- Status uses Kubernetes-standard conditions (Ready, Progressing, Degraded)
+- CRDs: `[KubernetesEntity]` with group `surrealdb.io`, apiVersion `v1alpha1`
+- **`[KubernetesEntity]` lives in `k8s.Models`** — every entity file needs `using k8s.Models;`
+- External stubs: self-initializing constructors set `ApiVersion`/`Kind` (KubeOps generators don't cover them)
+- Controllers: `IEntityController<T>` with `ReconcileAsync`/`DeletedAsync`
+- Owner references on ALL managed resources (cascade delete)
+- Enums: `[JsonStringEnumMemberName("lowercase")]` for K8s CRD validation
 - 2-space indentation, functional style, no dead code
 - Commit each discrete unit of work individually
 
-## Build & Test
-```bash
-just restore      # dotnet restore
-just build        # dotnet build
-just test-unit    # CRD validation tests
-just test         # all tests (unit + integration, requires k0s)
-just gen-crds     # regenerate deploy/crds/surrealdbcluster-crd.yaml via KubeOps CLI
-just publish <tag> # build + push single-arch container image
-```
+## Lessons Learned & Caveats
 
-CRD generation workflow: `just gen-crds` runs `dotnet tool restore`, invokes `dotnet kubeops generate crds`, copies the result to `deploy/crds/surrealdbcluster-crd.yaml`, and removes the temp `generated/` directory. Re-run whenever `SurrealDbCluster.cs` schema fields change.
+### KubeOps
+- `IAsyncInitializer` (TUnit) conflicts with KubeOps `PropertyInjectionSourceGenerator` — use `[Before(Class)]`/`[After(Class)]` or `IDisposable` instead
+- Status update 409 Conflict on first reconcile is normal — KubeOps retries automatically
+- `SelfContained=true` in operator csproj blocks test project references — gate it behind `$(IsPublishing)`
+- CRD generation: `dotnet kubeops generate op` (not `generate crds`) — generates ALL entities including external stubs, so filter with `just gen-crds`
 
-## Code Quality (SonarQube)
-```bash
-just sonar-deploy           # deploy SonarQube to k0s via Helm
-just sonar                  # full pipeline: restore → sonar-start → build → test → sonar-end
-just sonar-start            # begin SonarScanner analysis (set SONAR_HOST_URL + SONAR_TOKEN first)
-just sonar-end              # finish and upload analysis results
-```
+### .NET on Kubernetes
+- `NO_PROXY` doesn't support CIDR notation in .NET — add explicit IPs (fixture does this via `EnsureProxyBypass()`)
+- `TestingPlatformDotnetTestSupport=true` required for `dotnet test` on .NET 10 (TUnit uses Microsoft.Testing.Platform)
+- `dotnet run --project` works better than `dotnet test` for TUnit
+- ASP.NET default port 5000 may conflict — set `ASPNETCORE_URLS` when running locally
 
-SonarQube runs locally on k0s. Set environment variables before analysis:
-```bash
-export SONAR_HOST_URL=http://localhost:9000    # or NodePort assigned by k0s
-export SONAR_TOKEN=<token-from-sonarqube-ui>
-```
+### SurrealDB v3
+- Requires explicit `DEFINE NAMESPACE IF NOT EXISTS` / `DEFINE DATABASE IF NOT EXISTS` before use
+- Auth: `SURREAL_USER`/`SURREAL_PASS` env vars OR `--user`/`--pass` CLI args
+- Without auth config, operator auto-generates `{cluster}-auth` Secret (CNPG pattern)
+- SDK: NuGet 0.9.0 doesn't support v3 — use git submodule to main branch
 
-The `dotnet-sonarscanner` tool (v11.2.1) is registered in `.config/dotnet-tools.json` and installed
-via `dotnet tool restore`. See `docs/research/09-code-quality-sonarqube.md` for quality gates,
-rule configuration, and SonarLint IDE setup.
+### TiDB Operator v2
+- API group changed: `core.pingcap.com/v1alpha1` (was `pingcap.com/v1alpha1`)
+- Monolithic `TidbCluster` → decomposed `Cluster` + `PDGroup` + `TiKVGroup`
+- Install: `kubectl apply --server-side` from GitHub releases (not Helm)
+- `cluster.name` is immutable post-creation (CEL validation)
+- `volumes[].mounts` is required (not optional) in PDGroup/TiKVGroup spec
+- Readiness: `status.readyReplicas` (int32), no `Ready` bool
+- PD service name: `{pdgroup-name}-pd:2379`
 
-## Key Dependencies
-- KubeOps.Operator — reconciliation engine
-- KubeOps.Abstractions — CRD attributes and base classes
-- KubeOps.Generator — Roslyn source generators for CRD/RBAC
-- KubeOps.KubernetesClient — enhanced K8s API client
+### RocksDB
+- Single-writer LOCK file — use `Recreate` update strategy (not `RollingUpdate`)
+- Operator auto-creates `{cluster}-data` PVC, or user provides `existingClaimName`
+
+### TLS (cert-manager)
+- Probe scheme must be `HTTPS` when TLS enabled (not `HTTP`) — otherwise kubelet gets TLS alert and pod crash-loops
+- Two modes: managed (issuerRef → Certificate CR) or BYO (secretName only)
+
+### Backup
+- BackupDestination validates secrets exist at admission time (webhook)
+- Memory backend cannot be backed up — webhook denies it
+- RocksDB freeze: scale Deployment to 0, backup PVC, restore replicas
+- VolSync field: `repository` (not `repoSecretRef`) — was a silent failure bug
+
+## Infrastructure on k0s
+| Component | Namespace | Status |
+|-----------|-----------|--------|
+| TiDB Operator v2 | tidb-admin | Installed |
+| VolSync | volsync-system | Installed |
+| cert-manager | cert-manager | Installed |
+| SonarQube | sonarqube | Installed (NodePort) |
+| SurrealDB Operator | surrealdb-operator-system | Deployed |
 
 ## Architecture
-See [ARCHITECTURE.md](ARCHITECTURE.md) and [DESIGN.md](DESIGN.md).
+See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (11 research docs).
+
+## Research Documents
+| # | Topic |
+|---|-------|
+| 01 | SurrealDB deployment architecture |
+| 02 | TiKV operator architecture (v1) |
+| 03 | KubeOps SDK patterns |
+| 04 | VolSync backup integration |
+| 05 | Helm chart analysis |
+| 06 | SurrealDB .NET SDK |
+| 07 | cert-manager integration |
+| 08 | Backup system redesign (3-CRD) |
+| 09 | Code quality (SonarQube) |
+| 10 | TiDB Operator v2 migration |
+| 11 | JuiceFS + VolSync backup |
