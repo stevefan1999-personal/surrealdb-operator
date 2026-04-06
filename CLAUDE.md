@@ -142,7 +142,7 @@ just clean              # clean build artifacts
 | cert-manager | cert-manager | Installed |
 | SonarQube | sonarqube | Installed (NodePort) |
 | SurrealDB Operator | surrealdb-operator-system | Deployed |
-| JuiceFS S3 Gateway | juicefs | Pending (Helm chart) |
+| JuiceFS S3 Gateway | juicefs | Deployed (raw manifests, service: juicefs-s3-gateway.juicefs:9000) |
 
 ## Architecture
 See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (11 research docs).

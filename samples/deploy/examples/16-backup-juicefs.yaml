@@ -1,0 +1,100 @@
+# SurrealDB backup using JuiceFS as the S3 storage backend for VolSync (Restic).
+#
+# JuiceFS provides an S3-compatible gateway backed by a local filesystem — useful for
+# development, on-prem, or air-gapped clusters that don't have cloud S3 access.
+#
+# Prerequisites:
+#   1. VolSync installed:
+#        helm repo add backube https://backube.github.io/helm-charts
+#        helm install volsync backube/volsync -n volsync-system --create-namespace
+#
+#   2. JuiceFS S3 gateway deployed via raw manifests (NOT the Helm chart — its init
+#      container lacks volume mounts which breaks SQLite metadata mode).
+#      See deploy/juicefs/ for reference manifests. Key parameters:
+#        - Image: juicedata/mount:ce-v1.3.1
+#        - METAURL: sqlite3:///data/meta.db  (init + main containers must share /data volume)
+#        - MINIO_ROOT_USER / MINIO_ROOT_PASSWORD: S3 gateway credentials
+#        - Service: juicefs-s3-gateway.juicefs:9000
+#        - S3 bucket name = JuiceFS volume name (set during `juicefs format`)
+#
+# kubectl apply -f samples/deploy/examples/16-backup-juicefs.yaml
+---
+# Credentials for the JuiceFS S3 gateway.
+# RESTIC_REPOSITORY points to the JuiceFS volume ("myjfs") via the S3 gateway service.
+# The bucket name must match the JuiceFS volume name used during `juicefs format ... myjfs`.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: juicefs-restic-repo
+type: Opaque
+stringData:
+  RESTIC_REPOSITORY: "s3:http://juicefs-s3-gateway.juicefs:9000/myjfs"
+  RESTIC_PASSWORD: "change-me-restic-encryption-password"
+  AWS_ACCESS_KEY_ID: "admin"
+  AWS_SECRET_ACCESS_KEY: "change-me-juicefs-secret-key"
+---
+# BackupDestination declares WHERE backups are stored.
+# Ready=true once the operator validates the Restic repository is accessible.
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupDestination
+metadata:
+  name: juicefs-local
+spec:
+  method: restic
+  restic:
+    repositorySecretRef:
+      name: juicefs-restic-repo
+    pruneIntervalDays: 7
+---
+# Auth secret for the SurrealDB cluster.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rocksdb-juicefs-auth
+type: Opaque
+stringData:
+  password: supersecret
+---
+# RocksDB cluster with persistent storage.
+# The operator auto-creates a PVC named "{cluster}-data" which VolSync will back up.
+apiVersion: surrealdb.io/v1alpha1
+kind: SurrealDbCluster
+metadata:
+  name: rocksdb-juicefs
+spec:
+  surrealdb:
+    replicas: 1
+    image:
+      tag: v3.0.5
+    auth:
+      rootUsername: root
+      rootPasswordSecretRef:
+        name: rocksdb-juicefs-auth
+        key: password
+  storage:
+    backend: rocksdb
+    persistence:
+      enabled: true
+      size: 10Gi
+  service:
+    type: ClusterIP
+    port: 8000
+---
+# Manual Backup CR — triggers a one-shot backup of the cluster's data PVC.
+# Phase transitions: Waiting → InProgress → Active
+#
+# For RocksDB: operator freezes the Deployment (scale to 0), backs up the PVC
+# via a VolSync ReplicationSource, then restores replicas.
+#
+# For TiKV: operator creates one ReplicationSource per TiKV data PVC, discovered
+# by label (pingcap.com/component=tikv). TiDB Operator v2 uses random pod suffixes
+# so PVCs cannot be named by ordinal index.
+apiVersion: surrealdb.io/v1alpha1
+kind: Backup
+metadata:
+  name: rocksdb-juicefs-backup-1
+spec:
+  clusterRef:
+    name: rocksdb-juicefs
+  destinationRef:
+    name: juicefs-local
