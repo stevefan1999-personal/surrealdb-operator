@@ -107,6 +107,7 @@ just clean              # clean build artifacts
 - `volumes[].mounts` is required (not optional) in PDGroup/TiKVGroup spec
 - Readiness: `status.readyReplicas` (int32), no `Ready` bool
 - PD service name: `{pdgroup-name}-pd:2379`
+- **Must remove v1 CRDs** (`pingcap.com`) after installing v2 — v2 creates legacy `TidbCluster` (v1) resources that spawn StatefulSets expecting ConfigMaps the v2 operator doesn't create, causing stuck PD pods
 
 ### RocksDB
 - Single-writer LOCK file — use `Recreate` update strategy (not `RollingUpdate`)
@@ -121,6 +122,7 @@ just clean              # clean build artifacts
 - Memory backend cannot be backed up — webhook denies it
 - RocksDB freeze: scale Deployment to 0, backup PVC, restore replicas
 - VolSync field: `repository` (not `repoSecretRef`) — was a silent failure bug
+- VolSync requires `copyMethod` on ResticSpec/RcloneSpec (Direct, None, Clone, Snapshot) — omitting it silently fails
 
 ### JuiceFS S3 Gateway (for backup E2E testing)
 - Deploy via **raw manifests** (NOT Helm — chart's init container lacks volume mounts, breaks SQLite mode)
