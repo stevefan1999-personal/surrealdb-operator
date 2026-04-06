@@ -16,14 +16,23 @@ JuiceFS = **metadata engine** + **object storage backend** + **POSIX/S3 interfac
 
 | Layer | Options | Our choice for k0s |
 |-------|---------|-------------------|
-| Metadata | Redis, MySQL, SQLite, TiKV | Redis (single pod) |
+| Metadata | Redis, MySQL, **SQLite**, TiKV | SQLite (zero deps, single node) |
 | Object storage | S3, Azure, GCS, MinIO, **local disk** | Local disk (`/var/jfs`) |
 | Interface | FUSE mount, CSI driver, **S3 gateway**, Hadoop | S3 gateway |
 
-### Why Redis not SQLite for metadata?
-SQLite is embedded — only the host can access it. Since the S3 gateway pod needs to
-access the same metadata as any CSI-provisioned volumes, Redis is required even on a
-single-node cluster.
+### Why SQLite for both metadata and storage?
+On a single-node k0s cluster, SQLite is the fastest path — zero external dependencies.
+The S3 gateway pod mounts a PVC (or hostPath) containing both the SQLite metadata DB
+and the local object data directory. The format command is simply:
+```bash
+juicefs format sqlite3:///data/meta.db myjfs
+```
+This creates a JuiceFS volume with SQLite metadata at `/data/meta.db` and object data
+at the default local path `/var/jfs`. Both reside on the same node.
+
+**Limitation**: SQLite is embedded — only one process can access it. This is fine for
+a single gateway pod but won't work for multi-node production. For production, use
+Redis/MySQL metadata + real S3 object storage.
 
 ## JuiceFS S3 Gateway
 
@@ -34,11 +43,15 @@ The gateway implements the S3 protocol on top of a JuiceFS volume. Key features:
 - Default port: 9000
 - Metrics on port 9567
 
-### Gateway startup
+### Gateway startup (SQLite mode)
 ```bash
+# Format with SQLite metadata + local disk objects
+juicefs format sqlite3:///data/meta.db myjfs
+
+# Start gateway
 export MINIO_ROOT_USER=admin
 export MINIO_ROOT_PASSWORD=12345678
-juicefs gateway redis://localhost:6379/1 0.0.0.0:9000
+juicefs gateway sqlite3:///data/meta.db 0.0.0.0:9000
 ```
 
 ### Client access
@@ -117,10 +130,27 @@ spec:
 ## E2E Test Plan
 
 ### Setup steps
-1. Deploy Redis: `helm install redis oci://registry-1.docker.io/bitnamicharts/redis -n juicefs --create-namespace --set auth.enabled=false --set architecture=standalone`
-2. Create JuiceFS secret with Redis URL + local storage config
-3. Deploy JuiceFS S3 gateway
-4. Verify S3 access: `aws --endpoint-url http://juicefs-gateway:9000 s3 ls`
+1. Create namespace: `kubectl create namespace juicefs`
+2. Create PVC for JuiceFS data (metadata + objects on same volume):
+   ```yaml
+   apiVersion: v1
+   kind: PersistentVolumeClaim
+   metadata:
+     name: juicefs-data
+     namespace: juicefs
+   spec:
+     accessModes: [ReadWriteOnce]
+     resources:
+       requests:
+         storage: 10Gi
+   ```
+3. Deploy JuiceFS S3 gateway as a Deployment with init container:
+   - Init: `juicefs format sqlite3:///data/meta.db myjfs` (SQLite metadata + local objects)
+   - Main: `juicefs gateway sqlite3:///data/meta.db 0.0.0.0:9000`
+   - Mount the PVC at `/data` (metadata) and `/var/jfs` (objects)
+   - Env: `MINIO_ROOT_USER=admin`, `MINIO_ROOT_PASSWORD=12345678`
+4. Expose via Service on port 9000
+5. Verify: `kubectl run test --rm -it --image=amazon/aws-cli -- --endpoint-url http://juicefs-gateway.juicefs:9000 s3 ls`
 
 ### Test flow
 1. Create SurrealDbCluster with RocksDB backend (auto-PVC)
@@ -132,7 +162,7 @@ spec:
 
 ### Cleanup
 - Delete Backup, BackupDestination, SurrealDbCluster
-- Uninstall JuiceFS gateway + Redis
+- Delete JuiceFS gateway deployment + PVC
 
 ## JuiceFS Operator (Advanced)
 
