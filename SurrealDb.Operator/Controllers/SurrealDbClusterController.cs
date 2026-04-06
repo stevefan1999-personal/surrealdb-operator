@@ -16,6 +16,8 @@ public class SurrealDbClusterController(
   ILogger<SurrealDbClusterController> logger
 ) : IEntityController<SurrealDbCluster>
 {
+  private static readonly HttpClient HealthCheckClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+
   public async Task<ReconciliationResult<SurrealDbCluster>> ReconcileAsync(
     SurrealDbCluster entity, CancellationToken ct)
   {
@@ -476,9 +478,13 @@ public class SurrealDbClusterController(
     if (authSecret != null)
       entity.Status.Auth = new SurrealDbCluster.AuthStatus { GeneratedSecretName = authSecretName };
 
-    entity.Status.Phase = readyReplicas >= desiredReplicas ? ClusterPhase.Running : ClusterPhase.Provisioning;
+    // TiKV readiness is already reflected in entity.Status.Tikv by TikvReconciler.
+    var tikvReady = entity.Spec.Storage.Backend != StorageBackend.TiKV
+      || (entity.Status.Tikv?.PdReady == true && entity.Status.Tikv?.TikvReady == true);
 
-    entity.Status.Conditions = ComputeConditions(readyReplicas, desiredReplicas, DateTime.UtcNow);
+    var surrealDbHealthy = await CheckSurrealDbHealthAsync(entity, ct);
+
+    entity.Status.Conditions = ComputeConditions(readyReplicas, desiredReplicas, tikvReady, surrealDbHealthy, DateTime.UtcNow);
 
     // Re-fetch the current resourceVersion before writing status to avoid 409 Conflict
     // when a concurrent reconcile event already wrote to the resource between our Get and here.
@@ -489,30 +495,76 @@ public class SurrealDbClusterController(
     await client.UpdateStatusAsync(entity, ct);
   }
 
-  private static List<V1Condition> ComputeConditions(int readyReplicas, int desiredReplicas, DateTime now)
+  private static List<V1Condition> ComputeConditions(
+    int readyReplicas, int desiredReplicas, bool tikvReady, bool surrealDbHealthy, DateTime now)
   {
-    var ready = readyReplicas >= desiredReplicas;
+    var replicasReady = readyReplicas >= desiredReplicas;
+    var ready = replicasReady && tikvReady;
+    var progressing = !replicasReady || !tikvReady;
+    var degraded = readyReplicas > 0 && readyReplicas < desiredReplicas;
+
     return
     [
       new V1Condition
       {
         Type = "Ready",
         Status = ready ? "True" : "False",
-        Reason = ready ? "AllReplicasReady" : "ReplicasNotReady",
+        Reason = ready ? "AllReplicasReady" : (!tikvReady ? "TiKVNotReady" : "ReplicasNotReady"),
         Message = ready
           ? "All SurrealDB replicas are ready"
-          : $"Waiting for replicas: {readyReplicas}/{desiredReplicas} ready",
+          : (!tikvReady
+            ? "Waiting for TiKV cluster to be ready"
+            : $"Waiting for replicas: {readyReplicas}/{desiredReplicas} ready"),
         LastTransitionTime = now,
       },
       new V1Condition
       {
         Type = "Progressing",
-        Status = !ready ? "True" : "False",
-        Reason = !ready ? "ReplicasProgressing" : "NewReplicaSetAvailable",
-        Message = !ready ? "Deployment is progressing" : "Deployment has minimum availability",
+        Status = progressing ? "True" : "False",
+        Reason = progressing ? "ReplicasProgressing" : "NewReplicaSetAvailable",
+        Message = progressing ? "Deployment is progressing" : "Deployment has minimum availability",
+        LastTransitionTime = now,
+      },
+      new V1Condition
+      {
+        Type = "Degraded",
+        Status = degraded ? "True" : "False",
+        Reason = degraded ? "SomeReplicasNotReady" : "AllReplicasReady",
+        Message = degraded
+          ? $"Some replicas are not ready: {readyReplicas}/{desiredReplicas}"
+          : "All replicas are ready",
+        LastTransitionTime = now,
+      },
+      new V1Condition
+      {
+        Type = "SurrealDBHealthy",
+        Status = surrealDbHealthy ? "True" : "False",
+        Reason = surrealDbHealthy ? "HealthCheckPassed" : "HealthCheckFailed",
+        Message = surrealDbHealthy
+          ? "SurrealDB /health endpoint returned 200"
+          : "SurrealDB /health endpoint is not reachable or returned non-2xx",
         LastTransitionTime = now,
       },
     ];
+  }
+
+  private async Task<bool> CheckSurrealDbHealthAsync(SurrealDbCluster entity, CancellationToken ct)
+  {
+    var svcName = KubernetesExtensions.GetServiceName(entity.Metadata.Name);
+    var ns = entity.Metadata.NamespaceProperty;
+    var port = entity.Spec.Surrealdb.Port;
+    var url = $"http://{svcName}.{ns}:{port}/health";
+    try
+    {
+      using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+      cts.CancelAfter(TimeSpan.FromSeconds(5));
+      var response = await HealthCheckClient.GetAsync(url, cts.Token);
+      return response.IsSuccessStatusCode;
+    }
+    catch
+    {
+      return false;
+    }
   }
 
   private static List<V1EnvVar> BuildEnvVars(SurrealDbCluster.SurrealDbSpec spec)
