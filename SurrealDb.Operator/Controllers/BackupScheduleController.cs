@@ -75,8 +75,11 @@ public class BackupScheduleController(
       labelSelector: $"{ScheduleLabel}={entity.Metadata.Name}",
       cancellationToken: ct);
 
-    entity.Status.ActiveBackups = all.Count(b => b.Status.Phase == BackupPhase.Active);
-    entity.Status.ExpiredBackups = all.Count(b => b.Status.Phase == BackupPhase.Expired);
+    entity.Status.ActiveBackups = all.Count(b =>
+      HasCondition(b, Backup.ConditionType.Complete, "True") &&
+      !HasCondition(b, Backup.ConditionType.Expired, "True"));
+    entity.Status.ExpiredBackups = all.Count(b =>
+      HasCondition(b, Backup.ConditionType.Expired, "True"));
 
     SetCondition(entity, "Ready", "True", "ScheduleActive",
       $"Schedule is active; next backup at {entity.Status.NextBackupTime ?? "unknown"}");
@@ -165,48 +168,53 @@ public class BackupScheduleController(
 
     var now = DateTime.UtcNow;
 
-    // Mark Active backups whose expiresAt has passed.
+    // Mark Complete (non-Expired) backups whose expiresAt has passed.
     foreach (var b in backups.Where(b =>
-      b.Status.Phase == BackupPhase.Active &&
+      HasCondition(b, Backup.ConditionType.Complete, "True") &&
+      !HasCondition(b, Backup.ConditionType.Expired, "True") &&
       b.Spec.ExpiresAt.HasValue &&
       b.Spec.ExpiresAt.Value < now))
     {
-      b.Status.Phase = BackupPhase.Expired;
+      SetCondition(b, Backup.ConditionType.Expired, "True", "BackupExpired", "Backup has expired");
       b.Status.Message = "Backup has expired";
       await client.UpdateStatusAsync(b, ct);
     }
 
-    // GFS algorithm: mark Active backups outside all retention windows as Expired.
-    var active = backups.Where(b => b.Status.Phase == BackupPhase.Active).ToList();
+    // GFS algorithm: mark Complete backups outside all retention windows as Expired.
+    var active = backups.Where(b =>
+      HasCondition(b, Backup.ConditionType.Complete, "True") &&
+      !HasCondition(b, Backup.ConditionType.Expired, "True")).ToList();
     var keepSet = ComputeKeepSet(active, entity.Spec.Retain);
     foreach (var b in active.Where(b => !keepSet.Contains(b.Metadata.Name)))
     {
-      b.Status.Phase = BackupPhase.Expired;
+      SetCondition(b, Backup.ConditionType.Expired, "True", "GFSRetention",
+        "Marked expired by GFS retention policy");
       b.Status.Message = "Marked expired by GFS retention policy";
       await client.UpdateStatusAsync(b, ct);
     }
 
-    // Delete NonExistent backups (stale CR references with no data at destination).
-    foreach (var b in backups.Where(b => b.Status.Phase == BackupPhase.NonExistent))
+    // Delete backups whose data is missing (DataVerified=False) — stale CR references.
+    foreach (var b in backups.Where(b => HasCondition(b, Backup.ConditionType.DataVerified, "False")))
     {
       await client.DeleteAsync(b, ct);
-      logger.LogInformation("Deleted NonExistent Backup {Namespace}/{Name}",
+      logger.LogInformation("Deleted data-missing Backup {Namespace}/{Name}",
         ns, b.Metadata.Name);
     }
 
     // Enforce hardRetentionLimit: delete oldest Expired first, then oldest Active.
     var counted = backups
-      .Where(b => b.Status.Phase is BackupPhase.Active or BackupPhase.Expired)
+      .Where(b => HasCondition(b, Backup.ConditionType.Complete, "True") ||
+                  HasCondition(b, Backup.ConditionType.Expired, "True"))
       .OrderBy(b => b.Metadata.CreationTimestamp ?? DateTime.MinValue)
       .ToList();
 
     var limit = entity.Spec.HardRetentionLimit;
     while (counted.Count > limit)
     {
-      var victim = counted.FirstOrDefault(b => b.Status.Phase == BackupPhase.Expired)
+      var victim = counted.FirstOrDefault(b => HasCondition(b, Backup.ConditionType.Expired, "True"))
         ?? counted.First();
       await client.DeleteAsync(victim, ct);
-      if (victim.Status.Phase == BackupPhase.Active)
+      if (!HasCondition(victim, Backup.ConditionType.Expired, "True"))
         logger.LogWarning(
           "Hard retention limit exceeded: force-deleting Active Backup {Name}", victim.Metadata.Name);
       else
@@ -309,6 +317,28 @@ public class BackupScheduleController(
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  private static bool HasCondition(Backup entity, string type, string status) =>
+    entity.Status.Conditions?.Any(c => c.Type == type && c.Status == status) == true;
+
+  private static void SetCondition(
+    Backup entity, string type, string status, string reason, string message)
+  {
+    entity.Status.Conditions ??= [];
+    var idx = entity.Status.Conditions.FindIndex(c => c.Type == type);
+    var condition = new V1Condition
+    {
+      Type = type,
+      Status = status,
+      Reason = reason,
+      Message = message,
+      LastTransitionTime = DateTime.UtcNow,
+    };
+    if (idx >= 0)
+      entity.Status.Conditions[idx] = condition;
+    else
+      entity.Status.Conditions.Add(condition);
+  }
 
   private static void SetCondition(
     BackupSchedule entity, string type, string status, string reason, string message)
