@@ -136,7 +136,7 @@ public class RocksDbBackendTests
   }
 
   [Test]
-  public async Task RocksDb_SetsStatusPhase_AfterReconcile()
+  public async Task RocksDb_SetsStatusConditions_AfterReconcile()
   {
     var storageClass = GetDefaultStorageClass();
     if (storageClass is null)
@@ -145,16 +145,18 @@ public class RocksDbBackendTests
     var name = "inttest-rocksdb-status";
     await CreateRocksDbClusterAsync(name, storageClass);
 
-    // Phase should leave Pending once reconcile runs (even without PVC/pod ready)
+    // Conditions should be set once reconcile runs (even without PVC/pod ready)
     await WaitForAsync(
       () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
-      cluster => cluster is not null && cluster.Status.Phase != ClusterPhase.Pending,
-      "Status.Phase not updated after reconcile");
+      cluster => cluster?.Status.Conditions?.Any() == true,
+      "Status.Conditions not set after reconcile");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
     await Assert.That(cluster).IsNotNull();
-    // With no running pods the phase should be Provisioning, not Running
-    await Assert.That(cluster!.Status.Phase).IsEqualTo(ClusterPhase.Provisioning);
+    // With no running pods Ready should be False
+    var readyCondition = cluster!.Status.Conditions!.SingleOrDefault(c => c.Type == "Ready");
+    await Assert.That(readyCondition).IsNotNull();
+    await Assert.That(readyCondition!.Status).IsEqualTo("False");
   }
 
   private static async Task CreateRocksDbClusterAsync(string name, string storageClass)

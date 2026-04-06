@@ -157,12 +157,12 @@ public class TikvBackendTests
 
     await WaitForAsync(
       ct => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace, ct),
-      cluster => cluster?.Status.Tikv is not null || cluster?.Status.Phase != ClusterPhase.Pending,
-      "Status.Tikv not populated or phase not updated after reconcile");
+      cluster => cluster?.Status.Tikv is not null || cluster?.Status.Conditions?.Any() == true,
+      "Status.Tikv not populated or conditions not set after reconcile");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
     await Assert.That(cluster).IsNotNull();
-    await Assert.That(cluster!.Status.Phase != ClusterPhase.Pending).IsTrue();
+    await Assert.That(cluster!.Status.Conditions).IsNotNull();
   }
 
   [Test]
@@ -173,8 +173,8 @@ public class TikvBackendTests
 
     await WaitForAsync(
       ct => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace, ct),
-      cluster => cluster is not null && cluster.Status.Phase != ClusterPhase.Pending,
-      "Cluster phase never left Pending");
+      cluster => cluster?.Status.Conditions?.Any() == true,
+      "Cluster conditions never set");
 
     var depName = KubernetesExtensions.GetDeploymentName(name);
     var deployment = await Fixture.Client.GetAsync<V1Deployment>(depName, Fixture.Namespace);

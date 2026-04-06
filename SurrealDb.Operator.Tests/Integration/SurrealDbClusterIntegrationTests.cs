@@ -55,20 +55,21 @@ public class SurrealDbClusterIntegrationTests
   }
 
   [Test]
-  public async Task CreateCluster_SetsStatusPhase_AfterReconcile()
+  public async Task CreateCluster_SetsStatusConditions_AfterReconcile()
   {
     var name = "inttest-status";
     await CreateMemoryClusterAsync(name);
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace),
-      cluster => cluster is not null && cluster.Status.Phase != ClusterPhase.Pending,
-      "Status.Phase not updated after reconcile");
+      cluster => cluster?.Status.Conditions?.Any() == true,
+      "Status.Conditions not set after reconcile");
 
     var cluster = await Fixture.Client.GetAsync<SurrealDbCluster>(name, Fixture.Namespace);
     await Assert.That(cluster).IsNotNull();
-    await Assert.That(cluster!.Status.Phase != ClusterPhase.Pending).IsTrue();
-    await Assert.That(cluster.Status.Conditions).IsNotNull();
+    await Assert.That(cluster!.Status.Conditions).IsNotNull();
+    var readyCondition = cluster.Status.Conditions!.SingleOrDefault(c => c.Type == "Ready");
+    await Assert.That(readyCondition).IsNotNull();
   }
 
   [Test]

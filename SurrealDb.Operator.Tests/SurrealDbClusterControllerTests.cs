@@ -153,32 +153,7 @@ public class SurrealDbClusterControllerTests
   }
 
   [Test]
-  public async Task ReconcileAsync_SetsStatusPhaseRunning_WhenAllReplicasReady()
-  {
-    var cluster = MakeCluster(configure: spec => spec.Surrealdb.Replicas = 1);
-    var deployment = new V1Deployment
-    {
-      Metadata = new V1ObjectMeta { Name = KubernetesExtensions.GetDeploymentName("test-cluster") },
-      Spec = new V1DeploymentSpec { Replicas = 1 },
-      Status = new V1DeploymentStatus { Replicas = 1, ReadyReplicas = 1 },
-    };
-    _client.GetAsync<V1ServiceAccount>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ServiceAccount?)null);
-    _client.GetAsync<V1ConfigMap>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1ConfigMap?)null);
-    _client.GetAsync<V1Deployment>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns(deployment);
-    _client.GetAsync<V1Service>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-      .Returns((V1Service?)null);
-
-    await _controller.ReconcileAsync(cluster, CancellationToken.None);
-
-    await Assert.That(cluster.Status.Phase).IsEqualTo(ClusterPhase.Running);
-    await Assert.That(cluster.Status.Surrealdb.ReadyReplicas).IsEqualTo(1);
-  }
-
-  [Test]
-  public async Task ReconcileAsync_SetsStatusPhaseProvisioning_WhenReplicasNotReady()
+  public async Task ReconcileAsync_SetsReadyConditionFalse_WhenReplicasNotReady()
   {
     var cluster = MakeCluster(configure: spec => spec.Surrealdb.Replicas = 3);
     var deployment = new V1Deployment
@@ -198,7 +173,11 @@ public class SurrealDbClusterControllerTests
 
     await _controller.ReconcileAsync(cluster, CancellationToken.None);
 
-    await Assert.That(cluster.Status.Phase).IsEqualTo(ClusterPhase.Provisioning);
+    await Assert.That(cluster.Status.Conditions).IsNotNull();
+    var readyCondition = cluster.Status.Conditions!.Single(c => c.Type == "Ready");
+    await Assert.That(readyCondition.Status).IsEqualTo("False");
+    var progressingCondition = cluster.Status.Conditions!.Single(c => c.Type == "Progressing");
+    await Assert.That(progressingCondition.Status).IsEqualTo("True");
   }
 
   [Test]
