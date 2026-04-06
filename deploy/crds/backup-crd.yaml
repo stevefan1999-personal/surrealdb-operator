@@ -19,12 +19,12 @@ spec:
             properties:
               phase:
                 enum:
-                - waiting
-                - inProgress
-                - active
-                - failed
-                - expired
-                - nonExistent
+                - Waiting
+                - InProgress
+                - Active
+                - Failed
+                - Expired
+                - NonExistent
                 type: string
               startedAt:
                 format: date-time
@@ -44,6 +44,27 @@ spec:
               message:
                 nullable: true
                 type: string
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      type: string
+                    status:
+                      type: string
+                    type:
+                      type: string
+                  type: object
+                nullable: true
+                type: array
             type: object
           spec:
             properties:

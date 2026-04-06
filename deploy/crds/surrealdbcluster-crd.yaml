@@ -17,16 +17,6 @@ spec:
         properties:
           status:
             properties:
-              phase:
-                enum:
-                - pending
-                - provisioning
-                - running
-                - scaling
-                - upgrading
-                - failed
-                - deleting
-                type: string
               surrealdb:
                 properties:
                   replicas:
@@ -49,6 +39,33 @@ spec:
                   tikvReplicas:
                     format: int32
                     type: integer
+                  clusterId:
+                    nullable: true
+                    type: string
+                  pdEndpoint:
+                    nullable: true
+                    type: string
+                  clusterConditions:
+                    items:
+                      properties:
+                        lastTransitionTime:
+                          format: date-time
+                          type: string
+                        message:
+                          type: string
+                        observedGeneration:
+                          format: int64
+                          nullable: true
+                          type: integer
+                        reason:
+                          type: string
+                        status:
+                          type: string
+                        type:
+                          type: string
+                      type: object
+                    nullable: true
+                    type: array
                 type: object
               tls:
                 nullable: true
