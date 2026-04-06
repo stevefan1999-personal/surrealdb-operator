@@ -113,9 +113,10 @@ public static class TikvReconciler
       return new TikvReconciliationResult(false, WaitingRequeue);
     }
 
+    var tikvClusterCr = await client.GetAsync<TikvCluster>(clusterCrName, ns, ct);
     var pdGroup = await client.GetAsync<TikvPDGroup>(pdGroupName, ns, ct);
     var tikvGroup = await client.GetAsync<TikvTiKVGroup>(tikvGroupName, ns, ct);
-    return BuildResult(cluster, pdGroup, tikvGroup, tikvSpec);
+    return BuildResult(cluster, tikvClusterCr, pdGroup, tikvGroup, tikvSpec);
   }
 
   private static TikvCluster BuildCluster(string name, string? ns, SurrealDbCluster owner) =>
@@ -237,6 +238,7 @@ public static class TikvReconciler
 
   private static TikvReconciliationResult BuildResult(
     SurrealDbCluster cluster,
+    TikvCluster? tikvCluster,
     TikvPDGroup? pdGroup,
     TikvTiKVGroup? tikvGroup,
     SurrealDbCluster.TikvSpec tikvSpec)
@@ -259,6 +261,9 @@ public static class TikvReconciler
       TikvReady = tikvReady,
       PdReplicas = pdGroup.Status?.ReadyReplicas ?? 0,
       TikvReplicas = tikvGroup.Status?.ReadyReplicas ?? 0,
+      ClusterId = tikvCluster?.Status?.Id,
+      PdEndpoint = tikvCluster?.Status?.Pd,
+      ClusterConditions = tikvCluster?.Status?.Conditions,
     };
 
     if (!isReady)
