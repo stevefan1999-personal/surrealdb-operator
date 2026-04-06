@@ -173,8 +173,14 @@ public class BackupController(
     }
     else
     {
-      existing.Spec = desired.Spec;
-      await client.UpdateAsync(existing, ct);
+      // Skip update if trigger already matches — avoids 409 race with VolSync controller.
+      if (existing.Spec.Trigger?.Manual == desired.Spec.Trigger?.Manual)
+        return;
+      // Re-fetch to get latest resourceVersion before update.
+      var fresh = await client.GetAsync<ReplicationSource>(rsName, ns, ct);
+      if (fresh == null) return;
+      fresh.Spec = desired.Spec;
+      await client.UpdateAsync(fresh, ct);
     }
   }
 
