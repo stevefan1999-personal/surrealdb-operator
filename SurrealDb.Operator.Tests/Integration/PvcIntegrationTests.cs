@@ -6,12 +6,12 @@ namespace SurrealDb.Operator.Tests.Integration;
 
 /// <summary>
 /// End-to-end integration tests for PVC auto-creation when storage.backend=rocksdb
-/// and persistence.enabled=true. These tests require a k0s cluster with a default
+/// and persistence.enabled=true. These tests require a Kubernetes cluster with a default
 /// StorageClass and are skipped automatically when none is available.
 /// </summary>
 public class PvcIntegrationTests
 {
-  private static readonly K0sOperatorFixture Fixture = new();
+  private static readonly KubernetesOperatorFixture Fixture = new();
   private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 

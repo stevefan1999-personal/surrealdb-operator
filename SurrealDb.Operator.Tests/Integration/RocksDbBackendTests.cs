@@ -9,12 +9,12 @@ namespace SurrealDb.Operator.Tests.Integration;
 /// Verifies the operator creates a Deployment with the correct volume mounts and
 /// container arguments for the rocksdb:// backend path.
 ///
-/// These tests require a k0s cluster with a default StorageClass; they are skipped
+/// These tests require a Kubernetes cluster with a default StorageClass; they are skipped
 /// automatically when no default StorageClass is available.
 /// </summary>
 public class RocksDbBackendTests
 {
-  private static readonly K0sOperatorFixture Fixture = new();
+  private static readonly KubernetesOperatorFixture Fixture = new();
   private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 

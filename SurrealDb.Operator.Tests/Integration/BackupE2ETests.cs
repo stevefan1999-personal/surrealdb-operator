@@ -20,7 +20,7 @@ namespace SurrealDb.Operator.Tests.Integration;
 /// </summary>
 public class BackupE2ETests
 {
-  private static readonly K0sOperatorFixture Fixture = new();
+  private static readonly KubernetesOperatorFixture Fixture = new();
 
   // RocksDB backup completes in under 2 minutes on a local cluster.
   private static readonly TimeSpan BackupTimeout = TimeSpan.FromMinutes(5);
@@ -49,7 +49,7 @@ public class BackupE2ETests
   // ─── RocksDB backup ───────────────────────────────────────────────────────
 
   [Test]
-  public async Task RocksDb_BackupLifecycle_CompletesToActivePhase()
+  public async Task RocksDb_BackupCreatesReplicationSource_WithCopyMethod_AndCompletesVolSyncSync()
   {
     var sourceSecret = await GetJuiceFsSecretOrSkipAsync();
 
@@ -134,22 +134,35 @@ public class BackupE2ETests
       timeout: TimeSpan.FromMinutes(2));
 
     await WaitForAsync(
-      () => Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace),
-      b => b?.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Complete && c.Status == "True") == true,
-      "Backup did not reach Complete condition within timeout",
+      () => Fixture.Client.GetAsync<ReplicationSource>(backupName, Fixture.Namespace),
+      rs => rs?.Spec.Restic?.CopyMethod == "Direct",
+      "ReplicationSource did not persist spec.restic.copyMethod=Direct",
+      timeout: TimeSpan.FromMinutes(2));
+
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<ReplicationSource>(backupName, Fixture.Namespace),
+      rs => rs?.Status?.LastManualSync == backupName,
+      "ReplicationSource did not complete a manual sync within timeout",
       timeout: BackupTimeout);
 
-    var backup = await Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace);
-    await Assert.That(backup).IsNotNull();
-    await Assert.That(backup!.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Complete && c.Status == "True")).IsTrue();
-    await Assert.That(backup.Status.CompletedAt).IsNotNull();
-    await Assert.That(backup.Status.SnapshotId).IsNotNull();
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace),
+      b => b?.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Complete && c.Status == "True") == true,
+      "Backup did not reach Complete=True after VolSync finished syncing",
+      timeout: TimeSpan.FromMinutes(2));
 
     // The owned ReplicationSource must have lastManualSync matching the backup name.
     var sources = await Fixture.Client.ListAsync<ReplicationSource>(
       Fixture.Namespace, $"{BackupLabel}={backupName}");
     await Assert.That(sources.Count).IsGreaterThan(0);
+    await Assert.That(sources[0].Spec.Restic?.CopyMethod).IsEqualTo("Direct");
     await Assert.That(sources[0].Status?.LastManualSync).IsEqualTo(backupName);
+
+    var backup = await Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace);
+    await Assert.That(backup).IsNotNull();
+    await Assert.That(backup!.Status.StartedAt).IsNotNull();
+    await Assert.That(backup.Status.CompletedAt).IsNotNull();
+    await Assert.That(backup.Status.SnapshotId).IsEqualTo(backupName);
   }
 
   // ─── TiKV backup ─────────────────────────────────────────────────────────

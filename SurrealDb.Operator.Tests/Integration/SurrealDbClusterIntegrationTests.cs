@@ -5,12 +5,12 @@ using SurrealDb.Operator.Extensions;
 namespace SurrealDb.Operator.Tests.Integration;
 
 /// <summary>
-/// End-to-end integration tests running the operator in-process against the local k0s cluster.
+/// End-to-end integration tests running the operator in-process against the active Kubernetes cluster.
 /// Each test creates its own SurrealDbCluster CR with a unique name to avoid interference.
 /// </summary>
 public class SurrealDbClusterIntegrationTests
 {
-  private static readonly K0sOperatorFixture Fixture = new();
+  private static readonly KubernetesOperatorFixture Fixture = new();
   private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 

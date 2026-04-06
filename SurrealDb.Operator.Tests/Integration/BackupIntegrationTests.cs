@@ -5,12 +5,12 @@ namespace SurrealDb.Operator.Tests.Integration;
 
 /// <summary>
 /// End-to-end integration tests for the backup subsystem.
-/// Runs the operator in-process against k0s.
+/// Runs the operator in-process against the active Kubernetes cluster.
 /// VolSync is NOT required — tests verify controller behaviour and status transitions only.
 /// </summary>
 public class BackupIntegrationTests
 {
-  private static readonly K0sOperatorFixture Fixture = new();
+  private static readonly KubernetesOperatorFixture Fixture = new();
   private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 

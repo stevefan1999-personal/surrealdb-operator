@@ -7,12 +7,12 @@ using Microsoft.Extensions.Hosting;
 namespace SurrealDb.Operator.Tests.Integration;
 
 /// <summary>
-/// Starts the SurrealDB operator in-process against the local k0s cluster.
+/// Starts the SurrealDB operator in-process against the active Kubernetes cluster.
 /// Creates an isolated test namespace scoped to this fixture instance.
 /// Uses a synchronous constructor (blocking) because TUnit's PropertyInjectionSourceGenerator
 /// throws on IAsyncInitializer when types aren't fully resolved during code generation.
 /// </summary>
-public sealed class K0sOperatorFixture : IDisposable
+public sealed class KubernetesOperatorFixture : IDisposable
 {
   private readonly IHost _host;
 
@@ -21,7 +21,7 @@ public sealed class K0sOperatorFixture : IDisposable
   /// <summary>Unique per-fixture namespace to isolate all created resources.</summary>
   public string Namespace { get; } = $"surrealdb-inttest-{Guid.NewGuid().ToString("N")[..8]}";
 
-  public K0sOperatorFixture()
+  public KubernetesOperatorFixture()
   {
     EnsureProxyBypass();
     EnsureClusterAccessible();
@@ -85,8 +85,7 @@ public sealed class K0sOperatorFixture : IDisposable
     p.WaitForExit();
     if (p.ExitCode != 0)
       throw new InvalidOperationException(
-        "Cluster is not accessible. Set KUBECONFIG before running integration tests " +
-        "(e.g. KUBECONFIG=/var/lib/k0s/pki/admin.conf dotnet run ...).");
+        "Cluster is not accessible. Ensure `kubectl cluster-info` works or set KUBECONFIG before running integration tests.");
   }
 
   private static void RunKubectl(string arguments)

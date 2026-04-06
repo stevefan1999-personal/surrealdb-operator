@@ -15,18 +15,16 @@ build:
 test-unit:
     dotnet run --project SurrealDb.Operator.Crd.Tests/SurrealDb.Operator.Crd.Tests.csproj
 
-# Run operator integration tests against the local k0s cluster
+# Run operator integration tests against the active kubectl context
 test-operator:
-    KUBECONFIG=/var/lib/k0s/pki/admin.conf \
-        dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj
+    dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj
 
 # Run all tests (unit + integration)
 test: test-unit test-operator
 
-# Run the operator locally against the k0s cluster
+# Run the operator locally against the active kubectl context
 run:
-    KUBECONFIG=/var/lib/k0s/pki/admin.conf \
-        dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
+    dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 
 # Generate CRD YAML via KubeOps CLI; keeps only our CRDs, discards external stubs
 gen-crds:
@@ -42,7 +40,7 @@ gen-crds:
 
 # Publish operator container image for a single arch (amd64)
 publish tag:
-    dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
+    PATH="$HOME/.dotnet/tools:$PATH" dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
         -c Release -r linux-musl-x64 \
         /t:PublishContainer \
         /p:ContainerImageTag={{tag}}
@@ -51,6 +49,7 @@ publish tag:
 publish-multiarch tag:
     #!/usr/bin/env bash
     set -euo pipefail
+    export PATH="$HOME/.dotnet/tools:$PATH"
     REPO="ghcr.io/stevefan1999-personal/surrealdb-operator"
     echo "Publishing amd64..."
     dotnet publish SurrealDb.Operator/SurrealDb.Operator.csproj \
@@ -72,6 +71,14 @@ publish-multiarch tag:
 # Apply CRD manifests to the cluster
 deploy-crds:
     kubectl apply -f deploy/crds/
+
+# Create or update the GHCR image pull secret from the local Docker config
+ghcr-pull-secret namespace="surrealdb-operator-system" name="ghcr-creds":
+    kubectl create secret generic {{name}} \
+        --namespace {{namespace}} \
+        --from-file=.dockerconfigjson="$HOME/.docker/config.json" \
+        --type=kubernetes.io/dockerconfigjson \
+        --dry-run=client -o yaml | kubectl apply -f -
 
 # Deploy operator via kustomize base
 deploy:

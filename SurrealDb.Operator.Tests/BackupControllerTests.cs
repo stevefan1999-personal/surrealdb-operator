@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
+using k8s;
 using k8s.Autorest;
 using k8s.Models;
+using KubeOps.Abstractions.Reconciliation;
 using KubeOps.KubernetesClient;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -16,13 +19,20 @@ namespace SurrealDb.Operator.Tests;
 public class BackupControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
+  private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
   private readonly BackupController _controller;
 
   public BackupControllerTests()
   {
     _controller = new BackupController(
       _client,
+      _customObjects,
       NullLogger<BackupController>.Instance);
+  }
+
+  private sealed class RawJsonObject(string json)
+  {
+    public override string ToString() => json;
   }
 
   private static Backup MakeBackup(
@@ -125,6 +135,77 @@ public class BackupControllerTests
   private static HttpOperationException NotFoundException() =>
     new() { Response = new HttpResponseMessageWrapper(new HttpResponseMessage(HttpStatusCode.NotFound), "") };
 
+  private static Task<HttpOperationResponse<object>> RawResponseAsync(object? body = null) =>
+    Task.FromResult(new HttpOperationResponse<object> { Body = body ?? new object() });
+
+  private void SetupRawApiFor(Backup backup)
+  {
+    var ns = backup.Metadata.NamespaceProperty ?? "default";
+    _customObjects.GetNamespacedCustomObjectWithHttpMessagesAsync(
+      "surrealdb.io",
+      "v1alpha1",
+      ns,
+      "backups",
+      backup.Metadata.Name,
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawResponseAsync(new RawJsonObject(JsonSerializer.Serialize(new
+      {
+        status = new
+        {
+          conditions = backup.Status.Conditions,
+        },
+      }))));
+
+    _customObjects.PatchNamespacedCustomObjectStatusWithHttpMessagesAsync(
+      Arg.Any<object>(),
+      "surrealdb.io",
+      "v1alpha1",
+      ns,
+      "backups",
+      backup.Metadata.Name,
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<bool?>(),
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawResponseAsync());
+
+    _customObjects.PatchNamespacedCustomObjectWithHttpMessagesAsync(
+      Arg.Any<object>(),
+      "volsync.backube",
+      "v1alpha1",
+      ns,
+      "replicationsources",
+      Arg.Any<string>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<bool?>(),
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawResponseAsync());
+  }
+
+  private Task<ReconciliationResult<Backup>> ReconcileAsync(Backup backup)
+  {
+    SetupRawApiFor(backup);
+    return _controller.ReconcileAsync(backup, CancellationToken.None);
+  }
+
+  private static bool IsMergePatch(object body, string expectedJson)
+  {
+    var patch = body as V1Patch;
+    return patch?.Type == V1Patch.PatchType.MergePatch &&
+           patch.Content as string == expectedJson;
+  }
+
+  private static string CreateResticPatchJson(string? manualTrigger = null) =>
+    manualTrigger == null
+      ? """{"spec":{"restic":{"copyMethod":"Direct"}}}"""
+      : $"{{\"spec\":{{\"restic\":{{\"copyMethod\":\"Direct\"}},\"trigger\":{{\"manual\":\"{manualTrigger}\"}}}}}}";
+
   private void SetupWaitingHappyPath(SurrealDbCluster cluster, BackupDestination destination)
   {
     _client.GetAsync<BackupDestination>(
@@ -154,7 +235,7 @@ public class BackupControllerTests
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((BackupDestination?)null);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("not found");
@@ -169,7 +250,7 @@ public class BackupControllerTests
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(dest);
 
-    var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
+    var result = await ReconcileAsync(backup);
 
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromSeconds(30));
     await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsFalse();
@@ -186,7 +267,7 @@ public class BackupControllerTests
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(cluster);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("memory");
@@ -200,7 +281,7 @@ public class BackupControllerTests
     var destination = MakeReadyDestination();
     SetupWaitingHappyPath(cluster, destination);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await _client.Received().CreateAsync(
       Arg.Is<ReplicationSource>(rs => rs.Spec.SourcePVC == "my-cluster-data"),
@@ -215,7 +296,7 @@ public class BackupControllerTests
     var destination = MakeReadyDestination();
     SetupWaitingHappyPath(cluster, destination);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await _client.Received().UpdateAsync(
       Arg.Is<V1Deployment>(d => d.Spec.Replicas == 0),
@@ -246,7 +327,7 @@ public class BackupControllerTests
         new() { Metadata = new V1ObjectMeta { Name = "storage-my-cluster-tikv-tikv-1" } },
       });
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await _client.Received().CreateAsync(
       Arg.Is<ReplicationSource>(rs => rs.Spec.SourcePVC == "storage-my-cluster-tikv-tikv-0"),
@@ -272,7 +353,7 @@ public class BackupControllerTests
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((ReplicationSource?)null);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await _client.DidNotReceive().UpdateAsync(Arg.Any<V1Deployment>(), Arg.Any<CancellationToken>());
   }
@@ -300,7 +381,7 @@ public class BackupControllerTests
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Throws(NotFoundException());
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("VolSync");
@@ -314,10 +395,81 @@ public class BackupControllerTests
     var destination = MakeReadyDestination();
     SetupWaitingHappyPath(cluster, destination);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
-    await _client.Received().CreateAsync(
-      Arg.Is<ReplicationSource>(rs => rs.Spec.Trigger!.Manual == "my-backup"),
+    await _customObjects.Received().PatchNamespacedCustomObjectWithHttpMessagesAsync(
+      Arg.Is<object>(body => IsMergePatch(body, CreateResticPatchJson("my-backup"))),
+      "volsync.backube",
+      "v1alpha1",
+      "default",
+      "replicationsources",
+      "my-backup",
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<bool?>(),
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
+      Arg.Any<CancellationToken>());
+  }
+
+  [Test]
+  public async Task ReconcileAsync_Waiting_PatchesCopyMethod_WithRawMergePatch()
+  {
+    var backup = MakeBackup(name: "my-backup", clusterName: "my-cluster");
+    var cluster = MakeCluster(name: "my-cluster", backend: StorageBackend.RocksDb);
+    var destination = MakeReadyDestination();
+    SetupWaitingHappyPath(cluster, destination);
+
+    await ReconcileAsync(backup);
+
+    await _customObjects.Received().PatchNamespacedCustomObjectWithHttpMessagesAsync(
+      Arg.Is<object>(body => IsMergePatch(body, CreateResticPatchJson("my-backup"))),
+      "volsync.backube",
+      "v1alpha1",
+      "default",
+      "replicationsources",
+      "my-backup",
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<bool?>(),
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
+      Arg.Any<CancellationToken>());
+  }
+
+  [Test]
+  public async Task ReconcileAsync_Waiting_PatchesCopyMethod_WhenReplicationSourceAlreadyMatchesTrigger()
+  {
+    var backup = MakeBackup(name: "my-backup", clusterName: "my-cluster");
+    var cluster = MakeCluster(name: "my-cluster", backend: StorageBackend.RocksDb);
+    var destination = MakeReadyDestination();
+    SetupWaitingHappyPath(cluster, destination);
+    _client.GetAsync<ReplicationSource>(
+      "my-backup", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new ReplicationSource
+      {
+        Metadata = new V1ObjectMeta { Name = "my-backup" },
+        Spec = new ReplicationSource.ReplicationSourceSpec
+        {
+          Trigger = new ReplicationSource.TriggerSpec { Manual = "my-backup" },
+        },
+      });
+
+    await ReconcileAsync(backup);
+
+    await _client.DidNotReceive().UpdateAsync(Arg.Any<ReplicationSource>(), Arg.Any<CancellationToken>());
+    await _customObjects.Received().PatchNamespacedCustomObjectWithHttpMessagesAsync(
+      Arg.Is<object>(body => IsMergePatch(body, CreateResticPatchJson())),
+      "volsync.backube",
+      "v1alpha1",
+      "default",
+      "replicationsources",
+      "my-backup",
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<bool?>(),
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -339,7 +491,7 @@ public class BackupControllerTests
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((SurrealDbCluster?)null);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
     await Assert.That(backup.Status.CompletedAt).IsNotNull();
@@ -358,7 +510,7 @@ public class BackupControllerTests
       Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(new List<ReplicationSource> { rs });
 
-    var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
+    var result = await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsFalse();
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromSeconds(30));
@@ -372,7 +524,7 @@ public class BackupControllerTests
       Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(new List<ReplicationSource>());
 
-    var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
+    var result = await ReconcileAsync(backup);
 
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromSeconds(30));
   }
@@ -385,10 +537,88 @@ public class BackupControllerTests
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((SurrealDbCluster?)null);
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Failed, "True")).IsTrue();
     await Assert.That(backup.Status.Message!).Contains("timed out");
+  }
+
+  [Test]
+  public async Task ReconcileAsync_StartedWithoutSynchronizing_Completes_WhenReplicationSourcesAlreadyFinished()
+  {
+    var startedAt = DateTime.UtcNow.AddMinutes(-2);
+    var backup = MakeBackup(startedAt: startedAt);
+    var rs = new ReplicationSource
+    {
+      Metadata = new V1ObjectMeta { Name = "test-backup" },
+      Status = new ReplicationSource.ReplicationSourceStatus { LastManualSync = "test-backup" },
+    };
+    _client.ListAsync<ReplicationSource>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<ReplicationSource> { rs });
+    _client.GetAsync<SurrealDbCluster>(
+      Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns((SurrealDbCluster?)null);
+
+    await ReconcileAsync(backup);
+
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Synchronizing, "False")).IsTrue();
+    await Assert.That(backup.Status.StartedAt).IsEqualTo(startedAt);
+    await Assert.That(backup.Status.CompletedAt).IsNotNull();
+  }
+
+  [Test]
+  public async Task ReconcileAsync_StartedWithoutSynchronizing_RestoresSynchronizing_WhenReplicationSourcesStillRunning()
+  {
+    var startedAt = DateTime.UtcNow.AddMinutes(-2);
+    var backup = MakeBackup(startedAt: startedAt);
+    var rs = new ReplicationSource
+    {
+      Metadata = new V1ObjectMeta { Name = "test-backup" },
+      Status = new ReplicationSource.ReplicationSourceStatus { LastManualSync = "different-token" },
+    };
+    _client.ListAsync<ReplicationSource>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<ReplicationSource> { rs });
+
+    var result = await ReconcileAsync(backup);
+
+    await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromSeconds(30));
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Synchronizing, "True")).IsTrue();
+    await Assert.That(backup.Status.StartedAt).IsEqualTo(startedAt);
+    await Assert.That(backup.Status.Message).IsEqualTo("Backup in progress");
+  }
+
+  [Test]
+  public async Task ReconcileAsync_StartedWithoutSynchronizing_ReusesOriginalStartTime_WhenRecreatingReplicationSource()
+  {
+    var startedAt = DateTime.UtcNow.AddMinutes(-2);
+    var backup = MakeBackup(startedAt: startedAt, clusterName: "my-cluster");
+    var cluster = MakeCluster(name: "my-cluster", backend: StorageBackend.RocksDb);
+    var destination = MakeReadyDestination();
+    SetupWaitingHappyPath(cluster, destination);
+    _client.ListAsync<ReplicationSource>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<ReplicationSource>());
+
+    await ReconcileAsync(backup);
+
+    await Assert.That(backup.Status.StartedAt).IsEqualTo(startedAt);
+    await Assert.That(HasCondition(backup, Backup.ConditionType.Synchronizing, "True")).IsTrue();
+    await _customObjects.Received().PatchNamespacedCustomObjectWithHttpMessagesAsync(
+      Arg.Is<object>(body => IsMergePatch(body, CreateResticPatchJson("test-backup"))),
+      "volsync.backube",
+      "v1alpha1",
+      "default",
+      "replicationsources",
+      "test-backup",
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<string?>(),
+      Arg.Any<bool?>(),
+      Arg.Any<IReadOnlyDictionary<string, IReadOnlyList<string>>>(),
+      Arg.Any<CancellationToken>());
   }
 
   // ─── Complete state ───────────────────────────────────────────────────────
@@ -412,7 +642,7 @@ public class BackupControllerTests
   {
     var backup = MakeBackup(complete: true, expiresAt: DateTime.UtcNow.AddHours(-1));
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Expired, "True")).IsTrue();
   }
@@ -423,7 +653,7 @@ public class BackupControllerTests
     var backup = MakeBackup(name: "test-backup", complete: true, expiresAt: DateTime.UtcNow.AddDays(7));
     SetupVerifiedReplicationSource("test-backup");
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
     await Assert.That(HasCondition(backup, Backup.ConditionType.Expired, "True")).IsFalse();
@@ -435,7 +665,7 @@ public class BackupControllerTests
     var backup = MakeBackup(name: "test-backup", complete: true, expiresAt: null);
     SetupVerifiedReplicationSource("test-backup");
 
-    await _controller.ReconcileAsync(backup, CancellationToken.None);
+    await ReconcileAsync(backup);
 
     await Assert.That(HasCondition(backup, Backup.ConditionType.Complete, "True")).IsTrue();
     await Assert.That(HasCondition(backup, Backup.ConditionType.Expired, "True")).IsFalse();
@@ -447,7 +677,7 @@ public class BackupControllerTests
     var backup = MakeBackup(name: "test-backup", complete: true);
     SetupVerifiedReplicationSource("test-backup");
 
-    var result = await _controller.ReconcileAsync(backup, CancellationToken.None);
+    var result = await ReconcileAsync(backup);
 
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromMinutes(5));
   }

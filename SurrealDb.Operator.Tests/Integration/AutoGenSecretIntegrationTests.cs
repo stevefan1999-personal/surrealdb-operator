@@ -8,11 +8,11 @@ namespace SurrealDb.Operator.Tests.Integration;
 /// <summary>
 /// Integration tests verifying that the operator auto-generates a root credential Secret
 /// when a SurrealDbCluster is created without an auth spec.
-/// Requires a running k0s cluster (KUBECONFIG=/var/lib/k0s/pki/admin.conf).
+/// Requires a reachable Kubernetes cluster via the active kubectl context or `KUBECONFIG`.
 /// </summary>
 public class AutoGenSecretIntegrationTests
 {
-  private static readonly K0sOperatorFixture Fixture = new();
+  private static readonly KubernetesOperatorFixture Fixture = new();
   private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
