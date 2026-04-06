@@ -106,7 +106,7 @@ BackupDestination (namespaced)
 Backup (namespaced)
 ├── spec.clusterRef      → SurrealDbCluster being backed up
 ├── spec.destinationRef  → BackupDestination repository target
-└── status.phase         → Waiting→InProgress→Active→Expired|Failed|NonExistent
+└── status.phase         → Waiting → InProgress → Active → Expired | Failed | NonExistent
 
 BackupSchedule (namespaced)
 ├── spec.clusterRef      → SurrealDbCluster being backed up
@@ -140,7 +140,7 @@ SurrealDbCluster CR created/updated
 │ 7. Service            │──► Create (idempotent, no update)
 │ 8. [if ingress.enabled│
 │    Ingress            │──► Create/update ingress rules
-│ 9. UpdateStatus       │──► Write phase + conditions + auth secret
+│ 9. UpdateStatus       │──► Write conditions + auth secret
 │                       │    name to CR
 │10. Requeue 5min       │
 └───────────────────────┘

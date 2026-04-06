@@ -99,7 +99,6 @@ spec:
     type: RollingUpdate
 
 status:
-  phase: Running  # Pending | Provisioning | Running | Scaling | Upgrading | Failed
   surrealdb:
     readyReplicas: 3
     replicas: 3
