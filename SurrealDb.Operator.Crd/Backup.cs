@@ -35,11 +35,6 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
 
   public class BackupStatus
   {
-    /// <summary>Current lifecycle phase of this backup.
-    /// Maintained for backwards compatibility with existing controllers.
-    /// New consumers should prefer reading conditions instead.</summary>
-    public BackupPhase Phase { get; set; } = BackupPhase.Waiting;
-
     /// <summary>When the backup operation started (ISO 8601).</summary>
     public DateTime? StartedAt { get; set; }
 

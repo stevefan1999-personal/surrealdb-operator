@@ -17,15 +17,6 @@ spec:
         properties:
           status:
             properties:
-              phase:
-                enum:
-                - Waiting
-                - InProgress
-                - Active
-                - Failed
-                - Expired
-                - NonExistent
-                type: string
               startedAt:
                 format: date-time
                 nullable: true
