@@ -132,6 +132,7 @@ just clean              # clean build artifacts
 - Ports: 9000 (S3 API), 9567 (metrics)
 - Service name: `juicefs-s3-gateway.juicefs` (namespace: juicefs)
 - **Critical**: init container MUST have same volume mounts as main container for SQLite
+- S3 bucket name = JuiceFS volume name (e.g., `myjfs` from `juicefs format ... myjfs`), not arbitrary
 
 ## Infrastructure on k0s
 | Component | Namespace | Status |

@@ -266,7 +266,7 @@ metadata:
   name: juicefs-restic-repo
 type: Opaque
 stringData:
-  RESTIC_REPOSITORY: s3:http://juicefs-s3-gateway.juicefs:9000/backups
+  RESTIC_REPOSITORY: s3:http://juicefs-s3-gateway.juicefs:9000/myjfs
   RESTIC_PASSWORD: restic-encryption-password
   AWS_ACCESS_KEY_ID: admin
   AWS_SECRET_ACCESS_KEY: 12345678
