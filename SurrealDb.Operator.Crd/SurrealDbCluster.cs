@@ -228,9 +228,6 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
 
   public class SurrealDbClusterStatus
   {
-    /// <summary>Overall cluster phase.</summary>
-    public ClusterPhase Phase { get; set; } = ClusterPhase.Pending;
-
     /// <summary>SurrealDB Deployment replica counts.</summary>
     public SurrealDbReplicaStatus Surrealdb { get; set; } = new();
 
@@ -278,6 +275,15 @@ public partial class SurrealDbCluster : CustomKubernetesEntity<SurrealDbCluster.
     public bool TikvReady { get; set; }
     public int PdReplicas { get; set; }
     public int TikvReplicas { get; set; }
+
+    /// <summary>Cluster ID from TiDB Operator v2 Cluster status.id.</summary>
+    public string? ClusterId { get; set; }
+
+    /// <summary>PD endpoint URL (e.g. "http://tikv-auto-tikv-pd.ns:2379") from Cluster status.pd.</summary>
+    public string? PdEndpoint { get; set; }
+
+    /// <summary>Conditions propagated from the upstream Cluster CR status (Available, Progressing, Suspended).</summary>
+    public List<V1Condition>? ClusterConditions { get; set; }
   }
 
 }
