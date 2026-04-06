@@ -66,11 +66,17 @@ mc ls jfs/
 
 ## Kubernetes Deployment
 
-### Option 1: Helm chart (recommended)
+### Option 1: Helm chart (network metadata engines only)
 
-The `juicefs-s3-gateway` Helm chart from the official `juicedata/charts` repo is the
-simplest deployment path. Image: `juicedata/mount:ce-v1.3.1` (latest CE release,
-multi-arch: amd64 ~245MB, arm64 ~109MB, published 2025-12-03).
+The `juicefs-s3-gateway` Helm chart from the official `juicedata/charts` repo.
+Image: `juicedata/mount:ce-v1.3.1` (latest CE release, multi-arch: amd64 ~245MB,
+arm64 ~109MB, published 2025-12-03).
+
+**WARNING**: The Helm chart's init container (format) does **not** include volume mounts.
+Only the main gateway container gets volume mounts. This means `sqlite3:///data/meta.db`
+fails in the init container because `/data` doesn't exist. The chart was designed for
+network metadata engines (Redis, MySQL) where the format command doesn't need local disk.
+**For SQLite mode, use raw manifests (Option 2) instead.**
 
 ```bash
 helm repo add juicefs https://juicedata.github.io/charts/
@@ -130,22 +136,32 @@ SQLite metadata and local object data, add `extraVolumes`/`extraVolumeMounts` po
 to a PVC, or use a `hostPath` for k0s testing. Without persistence, data is lost on
 pod restart.
 
-### Option 2: Raw manifests
+### Option 2: Raw manifests (recommended for SQLite mode)
 
-The official example deployment (`deploy/juicefs-s3-gateway.yaml`) consists of:
+For SQLite metadata, use raw manifests so both init and main containers share volume
+mounts. This is adapted from the official `deploy/juicefs-s3-gateway.yaml` with the
+critical fix of adding volume mounts to the init container.
 
 ```yaml
-# Deployment with init container (format) + main container (gateway)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: juicefs
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: juicefs-s3-gateway
+  namespace: juicefs
 spec:
   replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: juicefs-s3-gateway
   template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: juicefs-s3-gateway
     spec:
       initContainers:
         - name: format
@@ -153,56 +169,65 @@ spec:
           command:
             - sh
             - -c
-            - juicefs format --storage=${storage} --bucket=${bucket}
-                --access-key=${accesskey} --secret-key=${secretkey}
-                ${metaurl} ${name}
-          envFrom:
-            - secretRef:
-                name: juicefs-secret
+            - juicefs format sqlite3:///data/meta.db myjfs
+          volumeMounts:                    # CRITICAL: must match main container
+            - mountPath: /data
+              name: juicefs-data
+            - mountPath: /var/jfs
+              name: juicefs-objects
       containers:
         - name: gateway
           image: juicedata/mount:ce-v1.3.1
           command:
             - sh
             - -c
-            - juicefs gateway ${METAURL} ${NODE_IP}:9000
-                --metrics=${NODE_IP}:9567
+            - juicefs gateway sqlite3:///data/meta.db 0.0.0.0:9000
+                --metrics=0.0.0.0:9567
           env:
-            - name: NODE_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.podIP
-            - name: METAURL
-              valueFrom:
-                secretKeyRef:
-                  name: juicefs-secret
-                  key: metaurl
             - name: MINIO_ROOT_USER
-              valueFrom:
-                secretKeyRef:
-                  name: juicefs-secret
-                  key: access-key
+              value: admin
             - name: MINIO_ROOT_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: juicefs-secret
-                  key: secret-key
+              value: "12345678"
           ports:
             - containerPort: 9000
+              name: s3
             - containerPort: 9567
+              name: metrics
+          volumeMounts:
+            - mountPath: /data
+              name: juicefs-data
+            - mountPath: /var/jfs
+              name: juicefs-objects
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: juicefs-data
+          emptyDir: {}
+        - name: juicefs-objects
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: juicefs-s3-gateway
+  namespace: juicefs
+  labels:
+    app.kubernetes.io/name: juicefs-s3-gateway
 spec:
   selector:
     app.kubernetes.io/name: juicefs-s3-gateway
   ports:
-    - name: http
+    - name: s3
       port: 9000
+      targetPort: 9000
     - name: metrics
       port: 9567
+      targetPort: 9567
 ```
 
 ### Why Helm chart over JuiceFS Operator?
@@ -241,7 +266,7 @@ metadata:
   name: juicefs-restic-repo
 type: Opaque
 stringData:
-  RESTIC_REPOSITORY: s3:http://s3-gateway-juicefs-s3-gateway.juicefs:9000/backups
+  RESTIC_REPOSITORY: s3:http://juicefs-s3-gateway.juicefs:9000/backups
   RESTIC_PASSWORD: restic-encryption-password
   AWS_ACCESS_KEY_ID: admin
   AWS_SECRET_ACCESS_KEY: 12345678
@@ -265,29 +290,18 @@ spec:
 ## E2E Test Plan
 
 ### Setup steps
-1. Install JuiceFS S3 gateway via Helm:
+1. Deploy JuiceFS S3 gateway via raw manifests (see Option 2 above):
    ```bash
-   helm repo add juicefs https://juicedata.github.io/charts/
-   helm upgrade --install s3-gateway juicefs/juicefs-s3-gateway \
-     -n juicefs --create-namespace \
-     --set image.tag=ce-v1.3.1 \
-     --set secret.name=myjfs \
-     --set secret.metaurl=sqlite3:///data/meta.db \
-     --set secret.accessKey=admin \
-     --set secret.secretKey=12345678 \
-     --set resources.requests.cpu=100m \
-     --set resources.requests.memory=128Mi \
-     --set resources.limits.cpu=500m \
-     --set resources.limits.memory=512Mi
+   kubectl apply -f deploy/juicefs-s3-gateway.yaml
    ```
 2. Wait for gateway pod to be ready:
    ```bash
-   kubectl -n juicefs rollout status deployment/s3-gateway-juicefs-s3-gateway
+   kubectl -n juicefs rollout status deployment/juicefs-s3-gateway
    ```
 3. Verify S3 connectivity:
    ```bash
-   kubectl run s3-test --rm -it --image=amazon/aws-cli -- \
-     --endpoint-url http://s3-gateway-juicefs-s3-gateway.juicefs:9000 s3 ls
+   kubectl run s3-test --rm -it --image=amazon/aws-cli --restart=Never -- \
+     --endpoint-url http://juicefs-s3-gateway.juicefs:9000 s3 ls
    ```
 
 ### Test flow
@@ -300,7 +314,7 @@ spec:
 
 ### Cleanup
 - Delete Backup, BackupDestination, SurrealDbCluster
-- `helm uninstall s3-gateway -n juicefs`
+- `kubectl delete -f deploy/juicefs-s3-gateway.yaml`
 - `kubectl delete namespace juicefs`
 
 ## Key Limitations

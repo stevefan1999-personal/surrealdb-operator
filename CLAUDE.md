@@ -123,12 +123,13 @@ just clean              # clean build artifacts
 - VolSync field: `repository` (not `repoSecretRef`) — was a silent failure bug
 
 ### JuiceFS S3 Gateway (for backup E2E testing)
-- Deploy via Helm chart `juicefs/juicefs-s3-gateway` (NOT the JuiceFS Operator — overkill for our use case)
+- Deploy via **raw manifests** (NOT Helm — chart's init container lacks volume mounts, breaks SQLite mode)
 - Image: `juicedata/mount:ce-v1.3.1` (latest CE, multi-arch, published 2025-12-03)
 - SQLite metadata (`sqlite3:///data/meta.db`) + local disk objects (`/var/jfs`) — zero external deps
-- Auth: `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` env vars (set via Helm `secret.accessKey`/`secret.secretKey`)
+- Auth: `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` env vars
 - Ports: 9000 (S3 API), 9567 (metrics)
-- Helm chart has no built-in PVC — add `extraVolumes`/`extraVolumeMounts` for persistence
+- Service name: `juicefs-s3-gateway.juicefs` (namespace: juicefs)
+- **Critical**: init container MUST have same volume mounts as main container for SQLite
 
 ## Infrastructure on k0s
 | Component | Namespace | Status |
