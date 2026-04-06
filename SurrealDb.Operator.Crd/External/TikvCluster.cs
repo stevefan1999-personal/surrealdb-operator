@@ -24,7 +24,28 @@ public partial class TikvCluster : CustomKubernetesEntity<TikvCluster.TikvCluste
 
   public class TikvClusterStatus
   {
-    /// <summary>Standard Kubernetes status conditions (e.g. Available).</summary>
+    /// <summary>Cluster ID assigned by TiDB Operator.</summary>
+    public string? Id { get; set; }
+
+    /// <summary>PD endpoint URL (e.g. "http://tikv-auto-tikv-pd.ns:2379").</summary>
+    public string? Pd { get; set; }
+
+    /// <summary>Generation last observed by the controller.</summary>
+    public long? ObservedGeneration { get; set; }
+
+    /// <summary>Per-component status summary (Kind + Replicas).</summary>
+    public List<ComponentStatus>? Components { get; set; }
+
+    /// <summary>Standard Kubernetes status conditions (e.g. Available, Progressing, Suspended).</summary>
     public List<V1Condition>? Conditions { get; set; }
+  }
+
+  public class ComponentStatus
+  {
+    /// <summary>Component kind (e.g. "PDGroup", "TiKVGroup").</summary>
+    public string Kind { get; set; } = "";
+
+    /// <summary>Number of ready replicas for this component.</summary>
+    public int Replicas { get; set; }
   }
 }
