@@ -34,17 +34,20 @@ public class BackupController(
     Backup entity, CancellationToken ct)
   {
     var ns = entity.Metadata.NamespaceProperty;
-    logger.LogInformation("Reconciling Backup {Namespace}/{Name} phase={Phase}",
-      ns, entity.Metadata.Name, entity.Status.Phase);
+    logger.LogInformation("Reconciling Backup {Namespace}/{Name}", ns, entity.Metadata.Name);
 
-    return entity.Status.Phase switch
-    {
-      BackupPhase.Waiting    => await ReconcileWaitingAsync(entity, ns, ct),
-      BackupPhase.InProgress => await ReconcileInProgressAsync(entity, ns, ct),
-      BackupPhase.Active     => await ReconcileActiveAsync(entity, ns, ct),
-      // Expired, Failed, NonExistent are terminal — requeue for periodic expiry checks only.
-      _                      => ReconciliationResult<Backup>.Success(entity, NormalRequeue),
-    };
+    // Terminal states — requeue slowly for periodic checks only.
+    if (HasCondition(entity, Backup.ConditionType.Failed, "True"))
+      return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+    if (HasCondition(entity, Backup.ConditionType.Expired, "True"))
+      return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
+
+    if (HasCondition(entity, Backup.ConditionType.Complete, "True"))
+      return await ReconcileActiveAsync(entity, ns, ct);
+    if (HasCondition(entity, Backup.ConditionType.Synchronizing, "True"))
+      return await ReconcileInProgressAsync(entity, ns, ct);
+
+    return await ReconcileWaitingAsync(entity, ns, ct);
   }
 
   public Task<ReconciliationResult<Backup>> DeletedAsync(
@@ -80,7 +83,7 @@ public class BackupController(
     if (cluster.Spec.Storage.Backend == StorageBackend.Memory)
       return await FailAsync(entity, "Backup not supported for memory backend", ct);
 
-    entity.Status.Phase = BackupPhase.InProgress;
+    SetCondition(entity, Backup.ConditionType.Synchronizing, "True", "BackupStarted", "Backup is in progress");
     entity.Status.StartedAt = DateTime.UtcNow;
     entity.Status.Message = "Backup in progress";
 
@@ -266,7 +269,10 @@ public class BackupController(
     if (!allComplete)
       return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
 
-    entity.Status.Phase = BackupPhase.Active;
+    SetCondition(entity, Backup.ConditionType.Complete, "True", "BackupComplete",
+      "Backup completed successfully");
+    SetCondition(entity, Backup.ConditionType.Synchronizing, "False", "BackupComplete",
+      "Backup completed successfully");
     entity.Status.CompletedAt = DateTime.UtcNow;
     entity.Status.Message = "Backup completed successfully";
     // Use the first RS name as a stable identifier (snapshotId is RS-specific for Restic).
@@ -287,7 +293,7 @@ public class BackupController(
   {
     if (entity.Spec.ExpiresAt.HasValue && entity.Spec.ExpiresAt.Value < DateTime.UtcNow)
     {
-      entity.Status.Phase = BackupPhase.Expired;
+      SetCondition(entity, Backup.ConditionType.Expired, "True", "BackupExpired", "Backup has expired");
       entity.Status.Message = "Backup has expired";
       await client.UpdateStatusAsync(entity, ct);
       return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
@@ -300,8 +306,7 @@ public class BackupController(
   /// <summary>
   /// Probes whether the owned ReplicationSources still exist and carry a valid
   /// lastManualSync token. Sets <see cref="Backup.ConditionType.DataVerified"/>
-  /// accordingly. If no RS is found, the backup data may have been deleted
-  /// externally and the phase is transitioned to <see cref="BackupPhase.NonExistent"/>.
+  /// accordingly. If no RS is found, the backup data may have been deleted externally.
   /// </summary>
   private async Task VerifyBackupDataAsync(Backup entity, string? ns, CancellationToken ct)
   {
@@ -328,7 +333,6 @@ public class BackupController(
         ns, entity.Metadata.Name);
       SetCondition(entity, Backup.ConditionType.DataVerified, "False", "SnapshotNotFound",
         "No ReplicationSource found for this backup; data may have been deleted externally");
-      entity.Status.Phase = BackupPhase.NonExistent;
       entity.Status.Message = "Backup data not found in repository";
       await client.UpdateStatusAsync(entity, ct);
       return;
@@ -355,12 +359,15 @@ public class BackupController(
   {
     logger.LogWarning("Backup {Namespace}/{Name} failed: {Message}",
       entity.Metadata.NamespaceProperty, entity.Metadata.Name, message);
-    entity.Status.Phase = BackupPhase.Failed;
+    SetCondition(entity, Backup.ConditionType.Failed, "True", "BackupFailed", message);
     entity.Status.Message = message;
     entity.Status.CompletedAt ??= DateTime.UtcNow;
     await client.UpdateStatusAsync(entity, ct);
     return ReconciliationResult<Backup>.Success(entity, NormalRequeue);
   }
+
+  private static bool HasCondition(Backup entity, string type, string status) =>
+    entity.Status.Conditions?.Any(c => c.Type == type && c.Status == status) == true;
 
   private static void SetCondition(
     Backup entity, string type, string status, string reason, string message)
