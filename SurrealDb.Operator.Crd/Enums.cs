@@ -5,10 +5,10 @@ namespace SurrealDb.Operator.Crd;
 [JsonConverter(typeof(JsonStringEnumConverter<StorageBackend>))]
 public enum StorageBackend
 {
-  [JsonStringEnumMemberName("Memory")]
+  [JsonStringEnumMemberName("memory")]
   Memory,
-  [JsonStringEnumMemberName("TiKV")]
+  [JsonStringEnumMemberName("tikv")]
   TiKV,
-  [JsonStringEnumMemberName("RocksDb")]
+  [JsonStringEnumMemberName("rocksdb")]
   RocksDb
 }

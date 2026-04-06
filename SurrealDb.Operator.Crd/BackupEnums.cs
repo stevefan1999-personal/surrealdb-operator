@@ -5,9 +5,9 @@ namespace SurrealDb.Operator.Crd;
 [JsonConverter(typeof(JsonStringEnumConverter<BackupMethod>))]
 public enum BackupMethod
 {
-  [JsonStringEnumMemberName("Restic")]
+  [JsonStringEnumMemberName("restic")]
   Restic,
-  [JsonStringEnumMemberName("Rclone")]
+  [JsonStringEnumMemberName("rclone")]
   Rclone,
 }
 
@@ -31,8 +31,8 @@ public enum BackupPhase
 [JsonConverter(typeof(JsonStringEnumConverter<RetentionPolicy>))]
 public enum RetentionPolicy
 {
-  [JsonStringEnumMemberName("Soft")]
+  [JsonStringEnumMemberName("soft")]
   Soft,
-  [JsonStringEnumMemberName("Hard")]
+  [JsonStringEnumMemberName("hard")]
   Hard,
 }
