@@ -124,22 +124,24 @@ public class BackupE2ETests
       },
     });
 
-    // Phase must progress Waiting → InProgress → Active.
+    // Conditions must progress: Synchronizing=True → Complete=True.
     await WaitForAsync(
       () => Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace),
-      b => b?.Status.Phase is BackupPhase.InProgress or BackupPhase.Active,
-      "Backup did not reach InProgress within timeout",
+      b => b?.Status.Conditions?.Any(c =>
+        (c.Type == Backup.ConditionType.Synchronizing || c.Type == Backup.ConditionType.Complete) &&
+        c.Status == "True") == true,
+      "Backup did not reach Synchronizing within timeout",
       timeout: TimeSpan.FromMinutes(2));
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace),
-      b => b?.Status.Phase == BackupPhase.Active,
-      "Backup did not reach Active phase within timeout",
+      b => b?.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Complete && c.Status == "True") == true,
+      "Backup did not reach Complete condition within timeout",
       timeout: BackupTimeout);
 
     var backup = await Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace);
     await Assert.That(backup).IsNotNull();
-    await Assert.That(backup!.Status.Phase).IsEqualTo(BackupPhase.Active);
+    await Assert.That(backup!.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Complete && c.Status == "True")).IsTrue();
     await Assert.That(backup.Status.CompletedAt).IsNotNull();
     await Assert.That(backup.Status.SnapshotId).IsNotNull();
 

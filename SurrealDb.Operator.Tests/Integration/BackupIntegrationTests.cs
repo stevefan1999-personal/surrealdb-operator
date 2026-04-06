@@ -160,12 +160,12 @@ public class BackupIntegrationTests
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace),
-      b => b?.Status.Phase == BackupPhase.Failed,
+      b => b?.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Failed && c.Status == "True") == true,
       "Backup for memory cluster did not transition to Failed within timeout");
 
     var backup = await Fixture.Client.GetAsync<Backup>(backupName, Fixture.Namespace);
     await Assert.That(backup).IsNotNull();
-    await Assert.That(backup!.Status.Phase).IsEqualTo(BackupPhase.Failed);
+    await Assert.That(backup!.Status.Conditions?.Any(c => c.Type == Backup.ConditionType.Failed && c.Status == "True")).IsTrue();
     await Assert.That(backup.Status.Message!.ToLowerInvariant()).Contains("memory");
   }
 
