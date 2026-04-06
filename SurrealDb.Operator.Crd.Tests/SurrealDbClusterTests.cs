@@ -175,6 +175,17 @@ public class SurrealDbClusterTests
   }
 
   [Test]
+  public async Task BackupStatus_DefaultsConditionsToNull()
+  {
+    var status = new Backup.BackupStatus();
+
+    await Assert.That(status.Conditions).IsNull();
+    await Assert.That(status.StartedAt).IsNull();
+    await Assert.That(status.CompletedAt).IsNull();
+    await Assert.That(status.Message).IsNull();
+  }
+
+  [Test]
   public async Task SurrealDbClusterStatus_AcceptsV1Conditions()
   {
     var status = new SurrealDbCluster.SurrealDbClusterStatus
