@@ -64,20 +64,6 @@ spec:
     hosts: []
     tls: []
 
-  # Backup (VolSync integration)
-  backup:
-    enabled: false
-    schedule: "0 */6 * * *"
-    repositorySecretRef:
-      name: restic-config
-    retain:
-      hourly: 6
-      daily: 5
-      weekly: 4
-      monthly: 2
-      yearly: 1
-    pruneIntervalDays: 14
-
   # Scheduling
   nodeSelector: {}
   tolerations: []
@@ -107,17 +93,34 @@ status:
     tikvReady: true
     pdReplicas: 3
     tikvReplicas: 3
-  backup:
-    lastBackupTime: "2026-04-05T12:00:00Z"
-    lastBackupStatus: Succeeded
+    clusterId: "7625479346897390189"
+    pdEndpoint: "http://my-cluster-tikv-pd.ns:2379"
+    clusterConditions:
+      - type: Available
+        status: "True"
+      - type: Progressing
+        status: "False"
+  auth:
+    generatedSecretName: my-cluster-auth
   conditions:
     - type: Ready
       status: "True"
-      reason: AllComponentsReady
+      reason: AllReplicasReady
+      message: All SurrealDB replicas are ready
+    - type: Progressing
+      status: "False"
+      reason: NewReplicaSetAvailable
+    - type: Degraded
+      status: "False"
+      reason: AllReplicasReady
+    - type: SurrealDBHealthy
+      status: "True"
+      reason: HealthCheckPassed
+      message: SurrealDB /health endpoint returned 200
     - type: TiKVReady
       status: "True"
-    - type: BackupHealthy
-      status: "True"
+      reason: TiKVReady
+      message: TiKV cluster is healthy and ready
 ```
 
 ## Controller Design
@@ -224,12 +227,16 @@ See [docs/design/01-backup-system.md](docs/design/01-backup-system.md) for full 
 ### Backup Lifecycle (Backup CR)
 
 ```
-Waiting → InProgress → Active → Expired → [GC delete]
-                    ↘ Failed (terminal, kept for audit)
-Active → NonExistent (if snapshot missing from repo)
+No conditions        → Initial state (equivalent to "Waiting")
+Synchronizing=True   → VolSync ReplicationSource created and syncing
+Complete=True        → Backup data stored in repository
+Failed=True          → Terminal failure (kept for audit)
+Expired=True         → Retention policy expired this backup
+DataVerified=True    → Backup data confirmed present in repository
+DataVerified=False   → ReplicationSource missing, data may be lost
 ```
 
-The `BackupController` implements this as a phase-gated state machine, requeueing at 30s
+The `BackupController` uses a conditions-based model (not a phase enum), requeueing at 30s
 during active operations and 5 min during steady state.
 
 ### Freeze Strategy per Backend
@@ -427,6 +434,10 @@ Integration tests require `KUBECONFIG` to point at a live k0s cluster. RocksDB t
 when no default StorageClass is present. TiKV tests require TiDB Operator v2 installed
 (`kubectl apply -f bundle.yaml` from the `core.pingcap.com` releases).
 
+### E2E Tests (`SurrealDb.Operator.Tests/Integration/`)
+- `BackupE2ETests`: full lifecycle tests against real VolSync + JuiceFS S3 gateway — exercises Backup CR creation, ReplicationSource provisioning, condition transitions (Synchronizing → Complete), and DataVerified verification
+- Backup condition assertion helpers: `HasCondition(entity, type, status)` pattern used across all backup tests
+
 ## Implementation Notes
 
 ### Default image tag
@@ -455,9 +466,5 @@ The operator creates three TiDB Operator v2 CRs per cluster:
 |----|-------------|-----|
 | `Cluster` | `{name}-tikv` | `core.pingcap.com/v1alpha1` |
 | `PDGroup` | `{name}-pd` | `core.pingcap.com/v1alpha1` |
-| `TiKVGroup` | `{name}-tikv-group` | `core.pingcap.com/v1alpha1` |
+| `TiKVGroup` | `{name}-tikv` | `core.pingcap.com/v1alpha1` |
 
-### BackupReconciler status
-`BackupReconciler` is implemented as a static helper class but is not yet called from the
-controller's reconcile loop. VolSync `ReplicationSource` creation is scaffolded for a future
-release.
