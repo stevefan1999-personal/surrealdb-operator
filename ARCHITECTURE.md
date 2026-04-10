@@ -106,7 +106,7 @@ BackupDestination (namespaced)
 Backup (namespaced)
 ├── spec.clusterRef      → SurrealDbCluster being backed up
 ├── spec.destinationRef  → BackupDestination repository target
-└── status.phase         → Waiting → InProgress → Active → Expired | Failed | NonExistent
+└── status.conditions    → Synchronizing, Complete, Failed, Expired, DataVerified
 
 BackupSchedule (namespaced)
 ├── spec.clusterRef      → SurrealDbCluster being backed up
@@ -140,7 +140,7 @@ SurrealDbCluster CR created/updated
 │ 7. Service            │──► Create (idempotent, no update)
 │ 8. [if ingress.enabled│
 │    Ingress            │──► Create/update ingress rules
-│ 9. UpdateStatus       │──► Write conditions + auth secret
+│ 9. UpdateStatus       │──► Write conditions (Ready, Progressing, Degraded, SurrealDBHealthy) + TiKV status (clusterId, pdEndpoint, clusterConditions) + auth secret
 │                       │    name to CR
 │10. Requeue 5min       │
 └───────────────────────┘
@@ -191,6 +191,8 @@ deploy/                          # Kubernetes manifests (kustomize)
   crds/                          #   surrealdbcluster-crd.yaml
   kustomize/base/                #   Base operator deployment
   kustomize/overlays/            #   production, local overlays
+  juicefs-s3-gateway.yaml        #   JuiceFS S3 gateway deployment manifest
+generated/                       # Source-generated files (KubeOps generators, gitignored)
 docs/                            # Research, architecture, design docs
   research/                      #   01..06 research docs
 .github/workflows/               # CI/CD (GitHub Actions)
@@ -226,6 +228,12 @@ reconciler or SDK consumer) must issue `DEFINE NAMESPACE IF NOT EXISTS` and
 `DEFINE DATABASE IF NOT EXISTS` before executing queries. The `.NET SDK` `Use(ns, db)` call only
 selects the namespace/database context — it does not create them. The integration tests handle this
 via an explicit setup step in the fixture before any data queries are made.
+
+### KubernetesClient drops properties on external CRD stubs
+The `k8s.io` C# client uses a source-generated `JsonTypeInfoResolver` that only knows built-in V1*
+types. Properties added to external CRD stubs (like `ResticSpec.CopyMethod`) are silently omitted
+during JSON serialization. The operator works around this by applying JSON merge patches via
+`IKubernetes.CustomObjects.PatchNamespacedCustomObjectAsync` after resource creation.
 
 ## Design Decisions
 
