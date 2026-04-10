@@ -30,6 +30,8 @@ SurrealDb.Operator.Crd.Tests/ → CRD default/validation tests
 samples/                      → Demo apps (Console CRUD, Web API) + deploy manifests + examples
 surrealdb.net/                → Git submodule: SurrealDB .NET SDK (main branch, v3)
 deploy/                       → Kustomize manifests (base/production/local) + CRDs
+  juicefs-s3-gateway.yaml     →   JuiceFS S3 gateway deployment manifest
+generated/                    → Source-generated files (KubeOps generators, gitignored)
 docs/                         → Research (11 docs), architecture, design
 ```
 
@@ -75,7 +77,8 @@ just clean              # clean build artifacts
 - External stubs: self-initializing constructors set `ApiVersion`/`Kind` (KubeOps generators don't cover them)
 - Controllers: `IEntityController<T>` with `ReconcileAsync`/`DeletedAsync`
 - Owner references on ALL managed resources (cascade delete)
-- Enums: `[JsonStringEnumMemberName("lowercase")]` for K8s CRD validation
+- Enums: camelCase `[JsonStringEnumMemberName("camelCase")]` for user-facing spec fields (StorageBackend, BackupMethod, RetentionPolicy); PascalCase for operator-set status conditions
+- Status: conditions-only (no Phase enum) — use `V1Condition` with Type/Status/Reason/Message/LastTransitionTime
 - 2-space indentation, functional style, no dead code
 - Commit each discrete unit of work individually
 
@@ -86,6 +89,8 @@ just clean              # clean build artifacts
 - Status update 409 Conflict on first reconcile is normal — KubeOps retries automatically
 - `SelfContained=true` in operator csproj blocks test project references — gate it behind `$(IsPublishing)`
 - CRD generation: `dotnet kubeops generate op` (not `generate crds`) — generates ALL entities including external stubs, so filter with `just gen-crds`
+- KubeOps source generator emits to `./generated/{Project}/{TFM}/` — set `CompilerGeneratedFilesOutputPath` in Directory.Build.props
+- `IKubernetes` (raw k8s client) is auto-registered by `AddKubernetesOperator()` — inject directly for operations KubeOps client doesn't support
 
 ### .NET on Kubernetes
 - `NO_PROXY` doesn't support CIDR notation in .NET — add explicit IPs (fixture does this via `EnsureProxyBypass()`)
@@ -123,6 +128,16 @@ just clean              # clean build artifacts
 - RocksDB freeze: scale Deployment to 0, backup PVC, restore replicas
 - VolSync field: `repository` (not `repoSecretRef`) — was a silent failure bug
 - VolSync requires `copyMethod` on ResticSpec/RcloneSpec (Direct, None, Clone, Snapshot) — omitting it silently fails
+- `copyMethod` on ReplicationSource is silently dropped by KubernetesClient's JSON serialization pipeline (source-generated `JsonTypeInfoResolver` doesn't know external CRD types) — must apply JSON merge patch via raw `IKubernetes` client after creation
+- Status updates: always re-fetch entity before `UpdateStatusAsync` to prevent 409 Conflict (use `CommitStatusAsync` pattern)
+- Conditions-only model: Backup lifecycle uses conditions (Synchronizing, Complete, Failed, Expired, DataVerified) instead of Phase enum
+- Active backups are periodically verified: DataVerified condition checks if owned ReplicationSources still exist
+
+### KubernetesClient JSON Serialization
+- KubernetesClient 19.x uses `JsonTypeInfoResolver.Combine(SourceGenerationContext.Default, new DefaultJsonTypeInfoResolver())`
+- `SourceGenerationContext` only knows built-in V1* types — custom CRD stub properties may be silently dropped during serialization
+- Workaround: use `IKubernetes.CustomObjects.PatchNamespacedCustomObjectAsync` with JSON merge patches for fields dropped by typed serialization
+- This affects ALL external CRD stubs (ReplicationSource, Certificate, etc.) where we add properties not in the upstream type definition
 
 ### JuiceFS S3 Gateway (for backup E2E testing)
 - Deploy via **raw manifests** (NOT Helm — chart's init container lacks volume mounts, breaks SQLite mode)
