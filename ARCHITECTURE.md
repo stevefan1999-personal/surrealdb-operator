@@ -109,19 +109,31 @@ SurrealDbCluster (root CR)
 └── status               → Aggregate health of all components
 
 BackupDestination (namespaced)
-└── status.ready         → Secret existence validated by controller
+├── spec.provider        → S3-compatible endpoint config (bucket, endpoint, region, prefix)
+├── spec.credentialSecretRef → AWS-style credentials secret
+└── status.ready         → BSL existence + availability validated by controller
+                           owns: BackupStorageLocation in velero ns (tracked via labels)
 
 Backup (namespaced)
 ├── spec.clusterRef      → SurrealDbCluster being backed up
-├── spec.destinationRef  → BackupDestination repository target
+├── spec.destinationRef  → BackupDestination / BSL target
 └── status.conditions    → Synchronizing, Complete, Failed, Expired, DataVerified
+                           owns: velero.io/Backup in velero ns (tracked via labels)
 
 BackupSchedule (namespaced)
 ├── spec.clusterRef      → SurrealDbCluster being backed up
-├── spec.destinationRef  → BackupDestination repository target
-├── spec.schedule        → Cron expression (Cronos library)
+├── spec.destinationRef  → BackupDestination / BSL target
+├── spec.schedule        → Cron expression forwarded to Velero Schedule CR
 ├── spec.retain          → GFS retention windows (last/hourly/daily/weekly/monthly/yearly)
-└── owns: Backup CRs     → Auto-created with owner reference (cascade delete)
+└── owns: velero.io/Schedule in velero ns + mirrors spawned Backup CRs
+
+Restore (namespaced)
+├── spec.backupRef       → surrealdb.io/Backup to restore from
+├── spec.targetClusterRef→ optional SurrealDbCluster to restore into
+├── spec.namespaceMapping→ optional namespace remapping
+├── spec.restorePVs      → whether to restore PersistentVolumes (default: true)
+└── status.conditions    → Restoring, Complete, Failed
+                           owns: velero.io/Restore in velero ns (tracked via labels)
 ```
 
 ## Reconciliation Flow
@@ -154,9 +166,10 @@ SurrealDbCluster CR created/updated
 └───────────────────────┘
 ```
 
-> **Note:** Backup lifecycle is now handled by three independent controllers
-> (`BackupDestinationController`, `BackupController`, `BackupScheduleController`) rather than
-> inline in the cluster reconciler. See [DESIGN.md](DESIGN.md) for the backup system design.
+> **Note:** Backup/restore lifecycle is handled by four independent controllers
+> (`BackupDestinationController`, `BackupController`, `BackupScheduleController`,
+> `RestoreController`) rather than inline in the cluster reconciler.
+> See [DESIGN.md](DESIGN.md) for the backup system design.
 
 ## Networking
 
@@ -177,6 +190,60 @@ For local development access from outside the cluster, use `kubectl port-forward
 kubectl port-forward svc/<cluster-name>-surrealdb 8000
 ```
 
+## Backup Architecture
+
+Backups and restores are delegated entirely to Velero v1.18. The operator's role is to translate
+intent expressed in `surrealdb.io` CRs into `velero.io` CRs, and to mirror Velero status back
+into our conditions model.
+
+### Controller Responsibilities
+
+| Controller | Creates in velero ns | Watches | Mirrors back |
+|---|---|---|---|
+| `BackupDestinationController` | `BackupStorageLocation` | BSL `.status.phase` | `status.ready` on BackupDestination |
+| `BackupController` | `velero.io/Backup` | Backup `.status.phase` | Synchronizing/Complete/Failed conditions on surrealdb.io/Backup |
+| `BackupScheduleController` | `velero.io/Schedule` | Schedule-spawned Backup CRs | Creates `surrealdb.io/Backup` mirrors; GFS retention/GC pipeline applies |
+| `RestoreController` | `velero.io/Restore` | Restore `.status.phase` | Restoring/Complete/Failed conditions on surrealdb.io/Restore |
+
+### Cross-Namespace Ownership
+
+Kubernetes forbids owner references across namespaces. Velero CRs live in the `velero` namespace
+while our CRs live in the user's namespace. The operator tracks ownership via labels:
+
+- `surrealdb.io/backup-name` — name of the owning `surrealdb.io/Backup`
+- `surrealdb.io/namespace` — namespace of the owning CR
+
+Velero CRs are garbage-collected by the operator's `DeletedAsync` handler (which calls
+`DeleteBackupRequest` for Backups, or deletes the Restore/Schedule CR directly).
+
+### Velero Backup Phase → Our Conditions
+
+| Velero phase | surrealdb.io condition |
+|---|---|
+| New, Queued, InProgress, WaitingForPluginOperations | Synchronizing=True |
+| Completed | Complete=True, Synchronizing=False |
+| Failed, PartiallyFailed, FailedValidation | Failed=True |
+
+### Why No Freeze (RocksDB)
+
+The previous VolSync approach scaled the SurrealDB Deployment to 0 before snapshotting the PVC
+to guarantee write-quiescence. Velero File System Backup (Kopia) requires the **pod to be running
+and the PVC mounted** — `node-agent` reads files directly from the pod's volume mount. A scaled-to-0
+pod means no `PodVolumeBackup` is created; Velero silently completes the backup with 0 bytes.
+Crash-consistent backups are therefore accepted for now. Pre/post exec hooks are a future option
+for application-level quiescence without stopping the pod.
+
+### Storage Path
+
+```
+BackupDestination (surrealdb ns)
+  └── BackupStorageLocation (velero ns)
+        └── JuiceFS S3 gateway (juicefs ns, :9000)
+              └── bucket: myjfs / prefix: surrealdb/
+                    └── kopia repository per namespace+BSL
+                          └── PodVolumeBackup snapshots
+```
+
 ## Project Structure
 
 ```
@@ -184,7 +251,9 @@ SurrealDb.Operator.slnx          # Solution (new slnx format)
 Directory.Build.props             # Shared build properties
 Directory.Packages.props          # Central package management
 SurrealDb.Operator.Crd/          # CRD entity definitions (class library)
-  External/                      #   Stub types for TikvCluster/TikvPDGroup/TikvTiKVGroup (TiDB Operator v2), ReplicationSource CRDs
+  External/                      #   Stub types for TikvCluster/TikvPDGroup/TikvTiKVGroup (TiDB Operator v2),
+                                 #   VeleroBackup/VeleroRestore/VeleroSchedule/VeleroDeleteBackupRequest/
+                                 #   BackupStorageLocation (Velero), Certificate (cert-manager)
 SurrealDb.Operator/              # Operator binary (controllers, reconcilers)
   Controllers/                   #   SurrealDbClusterController
   Extensions/                    #   KubernetesExtensions, TikvReconciler, BackupReconciler
@@ -212,7 +281,8 @@ docs/                            # Research, architecture, design docs
 |-----------|------|-----------|
 | SurrealDB v3.0.5 | Database engine managed by this operator | Yes |
 | TiDB Operator v2 | Manages TiKV/PD lifecycle via Cluster/PDGroup/TiKVGroup CRs (core.pingcap.com/v1alpha1) | Yes (for tikv backend) |
-| VolSync | PVC backup via Restic | Optional (for backup feature) |
+| Velero v1.18 + velero-plugin-for-aws v1.14 | PVC backup via File System Backup (Kopia uploader); node-agent DaemonSet required | Optional (for backup/restore feature) |
+| csi-driver-host-path | CSI driver required for Velero FSB on k0s (hostPath PVs are not supported by Velero FSB) | Optional (required on k0s for backup) |
 | cert-manager v1 | Automated TLS certificate provisioning for SurrealDB pods and Ingress | Optional (for `spec.tls.enabled`) |
 
 ## Known Issues
@@ -239,9 +309,23 @@ via an explicit setup step in the fixture before any data queries are made.
 
 ### KubernetesClient drops properties on external CRD stubs
 The `k8s.io` C# client uses a source-generated `JsonTypeInfoResolver` that only knows built-in V1*
-types. Properties added to external CRD stubs (like `ResticSpec.CopyMethod`) are silently omitted
+types. Properties added to external CRD stubs (Velero CRs, Certificate, etc.) are silently omitted
 during JSON serialization. The operator works around this by applying JSON merge patches via
-`IKubernetes.CustomObjects.PatchNamespacedCustomObjectAsync` after resource creation.
+`IKubernetes.CustomObjects.PatchNamespacedCustomObjectAsync` after resource creation. This applies
+to all Velero CRs created by the backup/restore controllers.
+
+### Velero FSB requires a running pod and a CSI-backed StorageClass
+Velero File System Backup (Kopia uploader via node-agent) requires the target pod to be running
+with the PVC mounted at backup time. `hostPath` PVs (created by rancher's `local-path`
+StorageClass) are not supported — Velero silently skips the `PodVolumeBackup`. On k0s, install
+`csi-driver-host-path` and use its StorageClass for SurrealDB PVCs. The SurrealDB pod also
+requires `runAsUser: 0` / `fsGroup: 0` (or a matching fsGroup) for the csi-hostpath PV to be
+accessible.
+
+### k0s kubelet path requires node-agent patching
+The node-agent DaemonSet and `csi-driver-host-path` expect kubelet state at `/var/lib/kubelet/...`.
+On k0s the path is `/var/lib/k0s/kubelet/...`. The `just velero-install` recipe patches both
+DaemonSets automatically after install.
 
 ## Design Decisions
 
