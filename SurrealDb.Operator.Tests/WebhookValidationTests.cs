@@ -127,7 +127,7 @@ public class SurrealDbClusterValidationWebhookTests
 }
 
 // ---------------------------------------------------------------------------
-// BackupDestinationValidationWebhook tests
+// BackupDestinationValidationWebhook tests  (Velero-aware shape)
 // ---------------------------------------------------------------------------
 
 public class BackupDestinationValidationWebhookTests
@@ -136,133 +136,103 @@ public class BackupDestinationValidationWebhookTests
   private BackupDestinationValidationWebhook Webhook() =>
     new(_client, NullLogger<BackupDestinationValidationWebhook>.Instance);
 
-  private static BackupDestination MakeResticDestination(string repoSecret = "repo-secret",
-    string? passSecret = null) =>
+  private static BackupDestination MakeDestination(
+    string provider = "aws",
+    string bucket = "myjfs",
+    string credName = "juicefs-creds",
+    string credKey = "cloud") =>
     new()
     {
       Metadata = new V1ObjectMeta { Name = "dest", NamespaceProperty = "default" },
       Spec = new BackupDestination.BackupDestinationSpec
       {
-        Method = BackupMethod.Restic,
-        Restic = new BackupDestination.ResticDestinationSpec
-        {
-          RepositorySecretRef = new BackupDestination.SecretRef { Name = repoSecret },
-          PasswordSecretRef = passSecret != null
-            ? new BackupDestination.SecretRef { Name = passSecret }
-            : null,
-        },
-      },
-      Status = new BackupDestination.BackupDestinationStatus(),
-    };
-
-  private static BackupDestination MakeRcloneDestination(string configSecret = "rclone-cfg",
-    string path = "s3:bucket/path") =>
-    new()
-    {
-      Metadata = new V1ObjectMeta { Name = "dest", NamespaceProperty = "default" },
-      Spec = new BackupDestination.BackupDestinationSpec
-      {
-        Method = BackupMethod.Rclone,
-        Rclone = new BackupDestination.RcloneDestinationSpec
-        {
-          RcloneConfigSecretRef = new BackupDestination.SecretRef { Name = configSecret },
-          DestinationPath = path,
-        },
+        Provider = provider,
+        Bucket = bucket,
+        CredentialSecretRef = new BackupDestination.CredentialRef { Name = credName, Key = credKey },
       },
       Status = new BackupDestination.BackupDestinationStatus(),
     };
 
   [Test]
-  public async Task CreateAsync_Allows_Restic_WhenRepoSecretExists()
+  public async Task CreateAsync_Allows_WhenAllFieldsValid_AndSecretExists()
   {
-    _client.GetAsync<V1Secret>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns(new V1Secret());
-    var result = await Webhook().CreateAsync(MakeResticDestination(), false, default);
+    _client.GetAsync<V1Secret>("juicefs-creds", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+           .Returns(new V1Secret
+           {
+             Metadata = new V1ObjectMeta { Name = "juicefs-creds" },
+             Data = new Dictionary<string, byte[]> { ["cloud"] = [1, 2, 3] },
+           });
+    var result = await Webhook().CreateAsync(MakeDestination(), false, default);
     await Assert.That(result.Valid).IsTrue();
   }
 
   [Test]
-  public async Task CreateAsync_Denies_Restic_WhenRepoSecretMissing()
+  public async Task CreateAsync_Denies_WhenProviderIsEmpty()
   {
-    _client.GetAsync<V1Secret>("repo-secret", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+    var result = await Webhook().CreateAsync(MakeDestination(provider: ""), false, default);
+    await Assert.That(result.Valid).IsFalse();
+  }
+
+  [Test]
+  public async Task CreateAsync_Denies_WhenBucketIsEmpty()
+  {
+    var result = await Webhook().CreateAsync(MakeDestination(bucket: ""), false, default);
+    await Assert.That(result.Valid).IsFalse();
+  }
+
+  [Test]
+  public async Task CreateAsync_Denies_WhenCredentialSecretRefNameIsEmpty()
+  {
+    var result = await Webhook().CreateAsync(MakeDestination(credName: ""), false, default);
+    await Assert.That(result.Valid).IsFalse();
+  }
+
+  [Test]
+  public async Task CreateAsync_Denies_WhenCredentialSecretRefKeyIsEmpty()
+  {
+    var result = await Webhook().CreateAsync(MakeDestination(credKey: ""), false, default);
+    await Assert.That(result.Valid).IsFalse();
+  }
+
+  [Test]
+  public async Task CreateAsync_Denies_WhenCredentialSecretNotFound()
+  {
+    _client.GetAsync<V1Secret>("juicefs-creds", Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns((V1Secret?)null);
-    var result = await Webhook().CreateAsync(MakeResticDestination("repo-secret"), false, default);
+    var result = await Webhook().CreateAsync(MakeDestination(), false, default);
     await Assert.That(result.Valid).IsFalse();
   }
 
   [Test]
-  public async Task CreateAsync_Denies_Restic_WhenResticSpecNull()
+  public async Task CreateAsync_Denies_WhenSecretMissingNamedKey()
   {
-    var dest = new BackupDestination
-    {
-      Metadata = new V1ObjectMeta { Name = "dest", NamespaceProperty = "default" },
-      Spec = new BackupDestination.BackupDestinationSpec { Method = BackupMethod.Restic, Restic = null },
-      Status = new BackupDestination.BackupDestinationStatus(),
-    };
-    var result = await Webhook().CreateAsync(dest, false, default);
-    await Assert.That(result.Valid).IsFalse();
-  }
-
-  [Test]
-  public async Task CreateAsync_Allows_Restic_WithOptionalPassSecret()
-  {
-    _client.GetAsync<V1Secret>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns(new V1Secret());
-    var result = await Webhook().CreateAsync(MakeResticDestination("repo", "pass"), false, default);
-    await Assert.That(result.Valid).IsTrue();
-  }
-
-  [Test]
-  public async Task CreateAsync_Denies_Restic_WhenOptionalPassSecretMissing()
-  {
-    _client.GetAsync<V1Secret>("repo", Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns(new V1Secret());
-    _client.GetAsync<V1Secret>("pass", Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns((V1Secret?)null);
-    var result = await Webhook().CreateAsync(MakeResticDestination("repo", "pass"), false, default);
-    await Assert.That(result.Valid).IsFalse();
-  }
-
-  [Test]
-  public async Task CreateAsync_Allows_Rclone_WhenConfigSecretExists()
-  {
-    _client.GetAsync<V1Secret>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns(new V1Secret());
-    var result = await Webhook().CreateAsync(MakeRcloneDestination(), false, default);
-    await Assert.That(result.Valid).IsTrue();
-  }
-
-  [Test]
-  public async Task CreateAsync_Denies_Rclone_WhenConfigSecretMissing()
-  {
-    _client.GetAsync<V1Secret>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns((V1Secret?)null);
-    var result = await Webhook().CreateAsync(MakeRcloneDestination(), false, default);
-    await Assert.That(result.Valid).IsFalse();
-  }
-
-  [Test]
-  public async Task CreateAsync_Denies_Rclone_WhenDestinationPathEmpty()
-  {
-    _client.GetAsync<V1Secret>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns(new V1Secret());
-    var result = await Webhook().CreateAsync(MakeRcloneDestination(path: ""), false, default);
+    _client.GetAsync<V1Secret>("juicefs-creds", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+           .Returns(new V1Secret
+           {
+             Metadata = new V1ObjectMeta { Name = "juicefs-creds" },
+             Data = new Dictionary<string, byte[]> { ["other-key"] = [1, 2, 3] },
+           });
+    var result = await Webhook().CreateAsync(MakeDestination(), false, default);
     await Assert.That(result.Valid).IsFalse();
   }
 
   [Test]
   public async Task UpdateAsync_DelegatesToSameValidation()
   {
-    _client.GetAsync<V1Secret>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-           .Returns(new V1Secret());
-    var dest = MakeResticDestination();
+    _client.GetAsync<V1Secret>("juicefs-creds", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+           .Returns(new V1Secret
+           {
+             Metadata = new V1ObjectMeta { Name = "juicefs-creds" },
+             Data = new Dictionary<string, byte[]> { ["cloud"] = [1, 2, 3] },
+           });
+    var dest = MakeDestination();
     var result = await Webhook().UpdateAsync(dest, dest, false, default);
     await Assert.That(result.Valid).IsTrue();
   }
 }
 
 // ---------------------------------------------------------------------------
-// BackupValidationWebhook tests
+// BackupValidationWebhook tests  (probes VeleroBackup instead of ReplicationSource)
 // ---------------------------------------------------------------------------
 
 public class BackupValidationWebhookTests
@@ -304,17 +274,20 @@ public class BackupValidationWebhookTests
     };
 
   [Test]
-  public async Task CreateAsync_Denies_WhenVolSyncNotInstalled()
+  public async Task CreateAsync_Denies_WhenVeleroNotInstalled()
   {
-    WebhookTestHelpers.SetupCrdAbsent<ReplicationSource>(_client);
+    // Velero CRDs absent: GetAsync<VeleroBackup> throws 404.
+    WebhookTestHelpers.SetupCrdAbsent<VeleroBackup>(_client);
     var result = await Webhook().CreateAsync(MakeBackup(), false, default);
     await Assert.That(result.Valid).IsFalse();
+    // Message must mention Velero.
+    await Assert.That(result.Status!.Message).Contains("Velero");
   }
 
   [Test]
   public async Task CreateAsync_Denies_WhenBackupDestinationNotFound()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroBackup>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns((BackupDestination?)null);
     var result = await Webhook().CreateAsync(MakeBackup(), false, default);
@@ -324,7 +297,7 @@ public class BackupValidationWebhookTests
   [Test]
   public async Task CreateAsync_Denies_WhenBackupDestinationNotReady()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroBackup>(_client);
     var notReady = ReadyDestination();
     notReady.Status.Ready = false;
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -336,7 +309,7 @@ public class BackupValidationWebhookTests
   [Test]
   public async Task CreateAsync_Denies_WhenClusterNotFound()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroBackup>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns(ReadyDestination());
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -348,7 +321,7 @@ public class BackupValidationWebhookTests
   [Test]
   public async Task CreateAsync_Denies_MemoryBackend()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroBackup>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns(ReadyDestination());
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -360,7 +333,7 @@ public class BackupValidationWebhookTests
   [Test]
   public async Task CreateAsync_Allows_RocksDbBackend()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroBackup>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns(ReadyDestination());
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -372,7 +345,7 @@ public class BackupValidationWebhookTests
   [Test]
   public async Task CreateAsync_Allows_TikvBackend()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroBackup>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns(ReadyDestination());
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -383,7 +356,7 @@ public class BackupValidationWebhookTests
 }
 
 // ---------------------------------------------------------------------------
-// BackupScheduleValidationWebhook tests
+// BackupScheduleValidationWebhook tests  (probes VeleroSchedule instead of ReplicationSource)
 // ---------------------------------------------------------------------------
 
 public class BackupScheduleValidationWebhookTests
@@ -422,17 +395,19 @@ public class BackupScheduleValidationWebhookTests
     };
 
   [Test]
-  public async Task CreateAsync_Denies_WhenVolSyncNotInstalled()
+  public async Task CreateAsync_Denies_WhenVeleroNotInstalled()
   {
-    WebhookTestHelpers.SetupCrdAbsent<ReplicationSource>(_client);
+    // Velero CRDs absent: GetAsync<VeleroSchedule> throws 404.
+    WebhookTestHelpers.SetupCrdAbsent<VeleroSchedule>(_client);
     var result = await Webhook().CreateAsync(MakeSchedule(), false, default);
     await Assert.That(result.Valid).IsFalse();
+    await Assert.That(result.Status!.Message).Contains("Velero");
   }
 
   [Test]
   public async Task CreateAsync_Denies_WhenBackupDestinationNotFound()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroSchedule>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns((BackupDestination?)null);
     var result = await Webhook().CreateAsync(MakeSchedule(), false, default);
@@ -442,7 +417,7 @@ public class BackupScheduleValidationWebhookTests
   [Test]
   public async Task CreateAsync_Denies_WhenBackupDestinationNotReady()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroSchedule>(_client);
     var notReady = ReadyDestination();
     notReady.Status.Ready = false;
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -454,7 +429,7 @@ public class BackupScheduleValidationWebhookTests
   [Test]
   public async Task CreateAsync_Denies_WhenClusterNotFound()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroSchedule>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns(ReadyDestination());
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -466,7 +441,7 @@ public class BackupScheduleValidationWebhookTests
   [Test]
   public async Task CreateAsync_Allows_ValidSchedule()
   {
-    WebhookTestHelpers.SetupCrdPresent<ReplicationSource>(_client);
+    WebhookTestHelpers.SetupCrdPresent<VeleroSchedule>(_client);
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
            .Returns(ReadyDestination());
     _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
