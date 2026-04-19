@@ -1,8 +1,14 @@
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using k8s;
+using k8s.Autorest;
 using k8s.Models;
 using KubeOps.KubernetesClient;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SurrealDb.Operator.Crd;
+using SurrealDb.Operator.Crd.External;
 using SurrealDb.Operator.Controllers;
 
 namespace SurrealDb.Operator.Tests;
@@ -10,12 +16,14 @@ namespace SurrealDb.Operator.Tests;
 public class BackupScheduleControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
+  private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
   private readonly BackupScheduleController _controller;
 
   public BackupScheduleControllerTests()
   {
     _controller = new BackupScheduleController(
       _client,
+      _customObjects,
       NullLogger<BackupScheduleController>.Instance);
   }
 
@@ -27,7 +35,7 @@ public class BackupScheduleControllerTests
     string schedule = "0 2 * * *",
     int hardRetentionLimit = 50,
     BackupSchedule.RetainSpec? retain = null,
-    string? lastBackupTime = null)
+    string? veleroScheduleName = null)
     => new()
     {
       ApiVersion = "surrealdb.io/v1alpha1",
@@ -48,7 +56,7 @@ public class BackupScheduleControllerTests
       },
       Status = new BackupSchedule.BackupScheduleStatus
       {
-        LastBackupTime = lastBackupTime,
+        VeleroScheduleName = veleroScheduleName,
       },
     };
 
@@ -57,7 +65,8 @@ public class BackupScheduleControllerTests
     string name,
     string ns = "default",
     DateTime? createdAt = null,
-    DateTime? expiresAt = null)
+    DateTime? expiresAt = null,
+    string? veleroBackupName = null)
     => new()
     {
       Metadata = new V1ObjectMeta
@@ -74,6 +83,7 @@ public class BackupScheduleControllerTests
       },
       Status = new Backup.BackupStatus
       {
+        VeleroBackupName = veleroBackupName,
         Conditions =
         [
           new V1Condition
@@ -92,7 +102,8 @@ public class BackupScheduleControllerTests
   private static Backup MakeExpiredBackup(
     string name,
     string ns = "default",
-    DateTime? createdAt = null)
+    DateTime? createdAt = null,
+    string? veleroBackupName = null)
     => new()
     {
       Metadata = new V1ObjectMeta
@@ -108,6 +119,7 @@ public class BackupScheduleControllerTests
       },
       Status = new Backup.BackupStatus
       {
+        VeleroBackupName = veleroBackupName,
         Conditions =
         [
           new V1Condition
@@ -130,10 +142,44 @@ public class BackupScheduleControllerTests
       },
     };
 
-  private void SetupEmptyBackupList() =>
+  private static Task<object> RawObjectAsync() => Task.FromResult<object>(new object());
+
+  private void SetupCommonMocks(BackupSchedule schedule, IList<Backup>? backups = null)
+  {
+    var ns = schedule.Metadata.NamespaceProperty ?? "default";
+
+    // All Backup list calls.
     _client.ListAsync<Backup>(
       Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-    .Returns(new List<Backup>());
+      .Returns(backups ?? new List<Backup>());
+
+    // Velero Backups list (for SyncBackupCRsFromVeleroAsync) — empty by default.
+    _client.ListAsync<VeleroBackup>(
+      "velero", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<VeleroBackup>());
+
+    // Velero Schedule apply.
+    var veleroScheduleName = $"{ns}-{schedule.Metadata.Name}-sch";
+    _customObjects.PatchNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawObjectAsync());
+
+    // Velero Schedule status read.
+    _customObjects.GetNamespacedCustomObjectAsync(
+      "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      Arg.Any<CancellationToken>())
+      .Returns(_ => Task.FromResult<object>("{}"));
+
+    // UpdateStatusAsync for the schedule.
+    _client.UpdateStatusAsync(schedule, Arg.Any<CancellationToken>())
+      .Returns(schedule);
+
+    // UpdateAsync for finalizer.
+    _client.UpdateAsync(Arg.Any<BackupSchedule>(), Arg.Any<CancellationToken>())
+      .Returns(schedule);
+  }
 
   // ─── Cron parsing ─────────────────────────────────────────────────────────
 
@@ -141,7 +187,7 @@ public class BackupScheduleControllerTests
   public async Task ReconcileAsync_SetsReadyConditionFalse_WhenCronIsInvalid()
   {
     var schedule = MakeSchedule(schedule: "not-a-cron");
-    SetupEmptyBackupList();
+    SetupCommonMocks(schedule);
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -154,7 +200,7 @@ public class BackupScheduleControllerTests
   public async Task ReconcileAsync_RequeuesMaxInterval_WhenCronIsInvalid()
   {
     var schedule = MakeSchedule(schedule: "not-a-cron");
-    SetupEmptyBackupList();
+    SetupCommonMocks(schedule);
 
     var result = await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -165,7 +211,7 @@ public class BackupScheduleControllerTests
   public async Task ReconcileAsync_SetsReadyConditionTrue_WhenCronIsValid()
   {
     var schedule = MakeSchedule(schedule: "0 2 * * *");
-    SetupEmptyBackupList();
+    SetupCommonMocks(schedule);
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -174,26 +220,159 @@ public class BackupScheduleControllerTests
     await Assert.That(condition.Reason).IsEqualTo("ScheduleActive");
   }
 
-  // ─── Backup creation ──────────────────────────────────────────────────────
+  // ─── Velero Schedule provisioning ────────────────────────────────────────
 
   [Test]
-  public async Task ReconcileAsync_CreatesBackupCr_WhenScheduleIsDue()
+  public async Task ReconcileAsync_AppliesVeleroSchedule_InVeleroNamespace()
   {
-    // Set LastBackupTime to the distant past so the next occurrence has already passed.
-    var schedule = MakeSchedule(schedule: "* * * * *", lastBackupTime: "2020-01-01T00:00:00Z");
-    SetupEmptyBackupList();
+    var schedule = MakeSchedule(name: "nightly", ns: "default", schedule: "0 2 * * *");
+    SetupCommonMocks(schedule);
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
-    await _client.Received().CreateAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>());
+    await _customObjects.Received().PatchNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules",
+      Arg.Is<string>(n => n == "default-nightly-sch"),
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>());
   }
 
   [Test]
-  public async Task ReconcileAsync_DoesNotCreateBackupCr_WhenScheduleNotYetDue()
+  public async Task ReconcileAsync_VeleroScheduleBody_ContainsCronExpression()
   {
-    // No LastBackupTime → nextOccurrence computed from UtcNow → always in the future.
-    var schedule = MakeSchedule(schedule: "0 2 * * *");
-    SetupEmptyBackupList();
+    var schedule = MakeSchedule(schedule: "0 3 * * *");
+    SetupCommonMocks(schedule);
+
+    string? capturedJson = null;
+    var veleroScheduleName = "default-nightly-sch";
+    _customObjects.When(c => c.PatchNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>()))
+      .Do(c =>
+      {
+        var patch = c.Args()[0] as k8s.Models.V1Patch;
+        capturedJson = patch?.Content as string;
+      });
+
+    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+
+    await Assert.That(capturedJson).IsNotNull();
+    await Assert.That(capturedJson!).Contains("0 3 * * *");
+  }
+
+  [Test]
+  public async Task ReconcileAsync_VeleroScheduleBody_ContainsCorrectStorageLocation()
+  {
+    var schedule = MakeSchedule(destName: "my-dest");
+    SetupCommonMocks(schedule);
+
+    string? capturedJson = null;
+    var veleroScheduleName = "default-nightly-sch";
+    _customObjects.When(c => c.PatchNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>()))
+      .Do(c =>
+      {
+        var patch = c.Args()[0] as k8s.Models.V1Patch;
+        capturedJson = patch?.Content as string;
+      });
+
+    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+
+    // BSL name = {ns}-{destName}
+    await Assert.That(capturedJson!).Contains("default-my-dest");
+  }
+
+  [Test]
+  public async Task ReconcileAsync_SetsVeleroScheduleName_InStatus()
+  {
+    var schedule = MakeSchedule(name: "nightly", ns: "default");
+    SetupCommonMocks(schedule);
+
+    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+
+    await Assert.That(schedule.Status.VeleroScheduleName).IsEqualTo("default-nightly-sch");
+  }
+
+  // ─── Mirror Velero Backups → our Backup CRs ──────────────────────────────
+
+  [Test]
+  public async Task ReconcileAsync_CreatesMirrorBackupCr_ForEachUnmirroredVeleroBackup()
+  {
+    var schedule = MakeSchedule(name: "nightly", clusterName: "my-cluster");
+    var veleroScheduleName = "default-nightly-sch";
+
+    var veleroBackup = new VeleroBackup
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = "velero-bak-001",
+        CreationTimestamp = DateTime.UtcNow.AddMinutes(-10),
+      },
+      Status = new VeleroBackup.VeleroBackupStatus { Phase = VeleroBackup.Phases.Completed },
+    };
+
+    // ListAsync<VeleroBackup> returns our fake velero backup.
+    _client.ListAsync<VeleroBackup>(
+      "velero",
+      Arg.Is<string?>(s => s != null && s.Contains(veleroScheduleName)),
+      Arg.Any<CancellationToken>())
+      .Returns(new List<VeleroBackup> { veleroBackup });
+
+    // ListAsync<Backup> for existing mirrors: empty.
+    _client.ListAsync<Backup>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<Backup>());
+
+    _customObjects.PatchNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawObjectAsync());
+    _customObjects.GetNamespacedCustomObjectAsync(
+      "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      Arg.Any<CancellationToken>())
+      .Returns(_ => Task.FromResult<object>("{}"));
+    _client.UpdateStatusAsync(schedule, Arg.Any<CancellationToken>()).Returns(schedule);
+    _client.UpdateAsync(Arg.Any<BackupSchedule>(), Arg.Any<CancellationToken>()).Returns(schedule);
+    _client.CreateAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>()).Returns(new Backup());
+
+    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+
+    await _client.Received().CreateAsync(
+      Arg.Is<Backup>(b =>
+        b.Status.VeleroBackupName == "velero-bak-001" &&
+        b.Metadata.Labels!.ContainsKey("surrealdb.io/schedule")),
+      Arg.Any<CancellationToken>());
+  }
+
+  [Test]
+  public async Task ReconcileAsync_DoesNotCreateMirrorBackupCr_WhenAlreadyMirrored()
+  {
+    var schedule = MakeSchedule(name: "nightly", clusterName: "my-cluster");
+    var veleroScheduleName = "default-nightly-sch";
+
+    var veleroBackup = new VeleroBackup
+    {
+      Metadata = new V1ObjectMeta { Name = "velero-bak-001", CreationTimestamp = DateTime.UtcNow },
+      Status = new VeleroBackup.VeleroBackupStatus { Phase = VeleroBackup.Phases.Completed },
+    };
+
+    // This backup is already mirrored.
+    var existingMirror = MakeActiveBackup("my-cluster-nightly-mirror", veleroBackupName: "velero-bak-001");
+
+    _client.ListAsync<VeleroBackup>(
+      "velero",
+      Arg.Is<string?>(s => s != null && s.Contains(veleroScheduleName)),
+      Arg.Any<CancellationToken>())
+      .Returns(new List<VeleroBackup> { veleroBackup });
+    _client.ListAsync<Backup>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<Backup> { existingMirror });
+
+    SetupCommonMocks(schedule, new List<Backup> { existingMirror });
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -201,66 +380,39 @@ public class BackupScheduleControllerTests
   }
 
   [Test]
-  public async Task ReconcileAsync_AutoNamesBackup_WithClusterScheduleAndTimestamp()
+  public async Task ReconcileAsync_MirrorBackupCr_HasOwnerReferenceToSchedule()
   {
-    var schedule = MakeSchedule(
-      name: "nightly",
-      clusterName: "my-cluster",
-      schedule: "* * * * *",
-      lastBackupTime: "2020-01-01T00:00:00Z");
-    SetupEmptyBackupList();
+    var schedule = MakeSchedule(name: "nightly", clusterName: "my-cluster");
+    schedule.Metadata.Uid = "schedule-uid-abc";
+    var veleroScheduleName = "default-nightly-sch";
 
-    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+    var veleroBackup = new VeleroBackup
+    {
+      Metadata = new V1ObjectMeta { Name = "velero-bak-002", CreationTimestamp = DateTime.UtcNow },
+      Status = new VeleroBackup.VeleroBackupStatus { Phase = VeleroBackup.Phases.InProgress },
+    };
 
-    await _client.Received().CreateAsync(
-      Arg.Is<Backup>(b =>
-        b.Metadata.Name.StartsWith("my-cluster-nightly-") &&
-        b.Metadata.Name.Length <= 63),
-      Arg.Any<CancellationToken>());
-  }
+    _client.ListAsync<VeleroBackup>(
+      "velero",
+      Arg.Is<string?>(s => s != null && s.Contains(veleroScheduleName)),
+      Arg.Any<CancellationToken>())
+      .Returns(new List<VeleroBackup> { veleroBackup });
+    _client.ListAsync<Backup>(
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(new List<Backup>());
 
-  [Test]
-  public async Task ReconcileAsync_CreatesBackup_WithCorrectClusterAndDestinationRefs()
-  {
-    var schedule = MakeSchedule(
-      name: "nightly",
-      clusterName: "my-cluster",
-      destName: "my-dest",
-      schedule: "* * * * *",
-      lastBackupTime: "2020-01-01T00:00:00Z");
-    SetupEmptyBackupList();
+    SetupCommonMocks(schedule);
 
-    await _controller.ReconcileAsync(schedule, CancellationToken.None);
-
-    await _client.Received().CreateAsync(
-      Arg.Is<Backup>(b =>
-        b.Spec.ClusterRef.Name == "my-cluster" &&
-        b.Spec.DestinationRef.Name == "my-dest" &&
-        b.Spec.ScheduleRef!.Name == "nightly"),
-      Arg.Any<CancellationToken>());
-  }
-
-  [Test]
-  public async Task ReconcileAsync_CreatesBackup_WithExpiresAtFromRetentionSpec()
-  {
-    var schedule = MakeSchedule(
-      schedule: "* * * * *",
-      lastBackupTime: "2020-01-01T00:00:00Z",
-      retain: new BackupSchedule.RetainSpec { Daily = 7 });
-    SetupEmptyBackupList();
-
-    Backup? captured = null;
+    Backup? createdBackup = null;
     _client.When(c => c.CreateAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>()))
-      .Do(c => captured = (Backup)c.Args()[0]);
-    var before = DateTime.UtcNow;
+      .Do(c => createdBackup = (Backup)c.Args()[0]);
+    _client.CreateAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>()).Returns(new Backup());
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
-    await Assert.That(captured).IsNotNull();
-    await Assert.That(captured!.Spec.ExpiresAt).IsNotNull();
-    // Daily=7 means the farthest expiry window is 7 days from now.
-    await Assert.That(captured.Spec.ExpiresAt!.Value).IsGreaterThan(before.AddDays(6));
-    await Assert.That(captured.Spec.ExpiresAt.Value).IsLessThan(before.AddDays(8));
+    await Assert.That(createdBackup).IsNotNull();
+    await Assert.That(createdBackup!.Metadata.OwnerReferences).IsNotNull();
+    await Assert.That(createdBackup.Metadata.OwnerReferences!.Any(r => r.Uid == "schedule-uid-abc")).IsTrue();
   }
 
   // ─── GFS retention pass ───────────────────────────────────────────────────
@@ -270,8 +422,7 @@ public class BackupScheduleControllerTests
   {
     var schedule = MakeSchedule();
     var stale = MakeActiveBackup("stale-backup", expiresAt: DateTime.UtcNow.AddHours(-1));
-    _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-      .Returns(new List<Backup> { stale });
+    SetupCommonMocks(schedule, new List<Backup> { stale });
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -285,12 +436,10 @@ public class BackupScheduleControllerTests
   [Test]
   public async Task ReconcileAsync_MarksOlderActiveBackupsExpired_WhenOutsideLastNWindow()
   {
-    // retain.Last = 1 → keep only the most recent; mark older ones Expired.
     var schedule = MakeSchedule(retain: new BackupSchedule.RetainSpec { Last = 1 });
     var newest = MakeActiveBackup("backup-new", createdAt: DateTime.UtcNow.AddHours(-1));
     var oldest = MakeActiveBackup("backup-old", createdAt: DateTime.UtcNow.AddHours(-10));
-    _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-      .Returns(new List<Backup> { newest, oldest });
+    SetupCommonMocks(schedule, new List<Backup> { newest, oldest });
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -327,14 +476,13 @@ public class BackupScheduleControllerTests
             Type = Backup.ConditionType.DataVerified,
             Status = "False",
             Reason = "SnapshotNotFound",
-            Message = "No ReplicationSource found",
+            Message = "Velero Backup not found",
             LastTransitionTime = DateTime.UtcNow,
           },
         ],
       },
     };
-    _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-      .Returns(new List<Backup> { ghost });
+    SetupCommonMocks(schedule, new List<Backup> { ghost });
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -351,8 +499,7 @@ public class BackupScheduleControllerTests
     var schedule = MakeSchedule(hardRetentionLimit: 1);
     var old = MakeExpiredBackup("old-backup", createdAt: DateTime.UtcNow.AddDays(-20));
     var recent = MakeExpiredBackup("recent-backup", createdAt: DateTime.UtcNow.AddDays(-1));
-    _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-      .Returns(new List<Backup> { old, recent });
+    SetupCommonMocks(schedule, new List<Backup> { old, recent });
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -371,12 +518,50 @@ public class BackupScheduleControllerTests
     var backups = Enumerable.Range(0, 3)
       .Select(i => MakeExpiredBackup($"backup-{i}"))
       .ToList();
-    _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-      .Returns(backups);
+    SetupCommonMocks(schedule, backups);
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
     await _client.DidNotReceive().DeleteAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>());
+  }
+
+  // ─── Propagate expirations to Velero DeleteBackupRequests ─────────────────
+
+  [Test]
+  public async Task ReconcileAsync_CreatesDeleteBackupRequest_ForEachExpiredBackupWithVeleroName()
+  {
+    var schedule = MakeSchedule();
+    var expired = MakeExpiredBackup("my-expired-bak", veleroBackupName: "velero-bak-xyz");
+    SetupCommonMocks(schedule, new List<Backup> { expired });
+
+    _customObjects.CreateNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawObjectAsync());
+
+    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+
+    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+      Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains("velero-bak-xyz")),
+      "velero.io", "v1", "velero", "deletebackuprequests",
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>());
+  }
+
+  [Test]
+  public async Task ReconcileAsync_DoesNotCreateDeleteBackupRequest_WhenVeleroNameMissing()
+  {
+    var schedule = MakeSchedule();
+    var expired = MakeExpiredBackup("my-expired-bak"); // no veleroBackupName
+    SetupCommonMocks(schedule, new List<Backup> { expired });
+
+    await _controller.ReconcileAsync(schedule, CancellationToken.None);
+
+    await _customObjects.DidNotReceive().CreateNamespacedCustomObjectAsync(
+      Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
+      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+      Arg.Any<CancellationToken>());
   }
 
   // ─── Status counts ────────────────────────────────────────────────────────
@@ -388,8 +573,7 @@ public class BackupScheduleControllerTests
     var active1 = MakeActiveBackup("active-1");
     var active2 = MakeActiveBackup("active-2");
     var expired1 = MakeExpiredBackup("expired-1");
-    _client.ListAsync<Backup>(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-      .Returns(new List<Backup> { active1, active2, expired1 });
+    SetupCommonMocks(schedule, new List<Backup> { active1, active2, expired1 });
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
@@ -401,11 +585,31 @@ public class BackupScheduleControllerTests
   public async Task ReconcileAsync_UpdatesStatusAsync_AfterReconcile()
   {
     var schedule = MakeSchedule();
-    SetupEmptyBackupList();
+    SetupCommonMocks(schedule);
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
     await _client.Received().UpdateStatusAsync(schedule, Arg.Any<CancellationToken>());
+  }
+
+  // ─── DeletedAsync ──────────────────────────────────────────────────────────
+
+  [Test]
+  public async Task DeletedAsync_DeletesVeleroSchedule_WhenVeleroScheduleNameSet()
+  {
+    var schedule = MakeSchedule(veleroScheduleName: "default-nightly-sch");
+    _customObjects.DeleteNamespacedCustomObjectAsync(
+      "velero.io", "v1", "velero", "schedules", "default-nightly-sch",
+      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
+      Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(_ => RawObjectAsync());
+
+    await _controller.DeletedAsync(schedule, CancellationToken.None);
+
+    await _customObjects.Received().DeleteNamespacedCustomObjectAsync(
+      "velero.io", "v1", "velero", "schedules", "default-nightly-sch",
+      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
+      Arg.Any<string?>(), Arg.Any<CancellationToken>());
   }
 
   [Test]
