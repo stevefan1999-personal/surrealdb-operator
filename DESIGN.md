@@ -130,8 +130,7 @@ Primary reconciler. Orchestrates all sub-resources:
 1. **TiKV reconciliation**: Creates/updates `Cluster`, `PDGroup`, and `TiKVGroup` CRs (TiDB Operator v2, `core.pingcap.com/v1alpha1`) if `storage.backend == tikv`
 2. **SurrealDB reconciliation**: Creates Deployment, Service, ServiceAccount
 3. **Ingress reconciliation**: Creates Ingress if enabled
-4. **Backup reconciliation**: Creates VolSync `ReplicationSource` if backup enabled
-5. **Status aggregation**: Reads status from all managed resources, updates cluster status
+4. **Status aggregation**: Reads status from all managed resources, updates cluster status
 
 ### Reconciliation Strategy
 - **Requeue interval**: 5 minutes for healthy clusters
@@ -210,42 +209,110 @@ requiring an Ingress controller.
 - HPA on SurrealDB Deployment based on CPU/memory
 - TiKV auto-scaling via TiDB Operator's built-in autoscaler
 
-## Backup Design
+## Backup Design (Velero-based)
 
-### Three-CRD Backup System
+### Four-CRD Backup System
 
-Backups are managed by three independent namespaced CRDs:
+Backups are managed by four independent namespaced CRDs. Our controllers translate user
+intent into Velero CRs in the `velero` namespace and mirror Velero status back as
+conditions on our CRs. Velero owns snapshot orchestration, file-system backup (Kopia),
+storage location management, and TTL cleanup.
 
 | CRD | Controller | Purpose |
 |-----|------------|---------|
-| `BackupDestination` | `BackupDestinationController` | Repository config (Restic or Rclone); validates secret existence |
-| `Backup` | `BackupController` | Single backup instance with full lifecycle state machine |
-| `BackupSchedule` | `BackupScheduleController` | Cron trigger with GFS retention and hard-limit GC |
+| `BackupDestination` | `BackupDestinationController` | S3-compatible repository config; provisions a Velero `BackupStorageLocation` (BSL) cross-namespace |
+| `Backup` | `BackupController` | Single backup instance; creates a Velero `Backup` CR scoped to the cluster's namespace + label selector |
+| `BackupSchedule` | `BackupScheduleController` | Cron trigger; creates a Velero `Schedule` and mirrors spawned Backups back as `surrealdb.io/Backup` CRs (so our GFS retention/GC pipeline still applies) |
+| `Restore` (NEW) | `RestoreController` | Recreates resources + data from a previous Backup; creates a Velero `Restore` CR |
 
-See [docs/design/01-backup-system.md](docs/design/01-backup-system.md) for full schema and lifecycle documentation.
+### BackupDestination Spec (Velero BSL wrapper)
 
-### Backup Lifecycle (Backup CR)
-
+```yaml
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupDestination
+metadata:
+  name: juicefs-local
+spec:
+  provider: aws                # any S3-compatible plugin
+  bucket: myjfs
+  prefix: surrealdb            # optional sub-path inside the bucket
+  config:                      # passed verbatim to BSL spec.config
+    region: minio
+    s3ForcePathStyle: "true"
+    s3Url: http://juicefs-s3-gateway.juicefs:9000
+  credentialSecretRef:
+    name: juicefs-velero-creds # Secret with [default] AWS-style creds
+    key: cloud
+  backupSyncPeriod: 1m
+status:
+  bslName: default-juicefs-local
+  phase: Available             # passthrough of Velero BSL phase
+  ready: true
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: BslAvailable
 ```
-No conditions        → Initial state (equivalent to "Waiting")
-Synchronizing=True   → VolSync ReplicationSource created and syncing
-Complete=True        → Backup data stored in repository
-Failed=True          → Terminal failure (kept for audit)
-Expired=True         → Retention policy expired this backup
-DataVerified=True    → Backup data confirmed present in repository
-DataVerified=False   → ReplicationSource missing, data may be lost
+
+Drops the legacy `method`/`restic`/`rclone` fields. The operator copies the credential
+Secret cross-namespace (under the same key) and provisions a BSL named
+`{ns}-{name}-bsl` in the velero namespace via SSA-patch (works around the typed
+serializer dropping `spec.config` — a known KubernetesClient bug).
+
+### Restore Spec (NEW)
+
+```yaml
+apiVersion: surrealdb.io/v1alpha1
+kind: Restore
+metadata:
+  name: rocksdb-juicefs-restore-1
+spec:
+  backupRef:
+    name: rocksdb-juicefs-backup-1     # surrealdb.io/Backup to restore from
+  targetClusterRef: {}                 # optional: restore into a different cluster
+  namespaceMapping:                    # optional: rename namespaces on restore
+    default: recovered
+  restorePVs: true                     # restore PVCs + PVs
+status:
+  veleroRestoreName: default-rst-1-rst
+  veleroPhase: Completed
+  startedAt: ...
+  completedAt: ...
+  conditions:
+    - type: Restoring
+      status: "False"
+    - type: Complete
+      status: "True"
 ```
 
-The `BackupController` uses a conditions-based model (not a phase enum), requeueing at 30s
-during active operations and 5 min during steady state.
+### Backup Lifecycle (conditions-based)
 
-### Freeze Strategy per Backend
+The `BackupController` uses a conditions-based model. Velero phase is passthrough on
+`status.veleroPhase`; we map it to user-facing conditions:
+
+| Velero Backup phase | Our condition |
+|---|---|
+| `New`, `Queued`, `InProgress`, `WaitingForPluginOperations` | `Synchronizing=True` |
+| `Completed` | `Complete=True`, `Synchronizing=False` |
+| `Failed`, `PartiallyFailed`, `FailedValidation` | `Failed=True` |
+| (our retention pass) | `Expired=True` |
+| (periodic check that Velero Backup CR still exists) | `DataVerified=True/False` |
+
+Same condition vocabulary applies to `Restore` with `Restoring`/`Complete`/`Failed`.
+
+### Backend behaviour
 
 | Backend | Consistency method |
 |---------|--------------------|
-| RocksDb | Scale Deployment to 0 replicas → snapshot PVC → restore replicas |
-| TiKV | One VolSync `ReplicationSource` per TiKV PVC (best-effort cross-PVC) |
-| Memory | Immediately fails — no PVCs to back up |
+| RocksDb | Velero+Kopia FSB on the running pod's mounted PVC; RocksDB WAL replay handles the small inconsistency window on restore |
+| TiKV    | Single Velero Backup with `orLabelSelectors` covering all TiKV pods (cross-PVC consistency) |
+| Memory  | Immediately fails — no PVCs to back up |
+
+**Why no scale-to-0 freeze**: Velero's File-System Backup (Kopia) only creates
+`PodVolumeBackup` CRs for volumes mounted in a RUNNING pod. Scaling the Deployment to 0
+unmounts the PVC and Velero silently skips the volume backup, leaving us with manifest
+backup only. For stricter consistency users may add Velero exec pre/post hooks via pod
+annotations on the SurrealDB Deployment template (future work).
 
 ### GFS Retention (BackupSchedule)
 
@@ -389,9 +456,9 @@ from "CRD not installed".
 | Webhook | Trigger | Checks |
 |---------|---------|--------|
 | `SurrealDbClusterValidationWebhook` | Create, Update | TiKV backend → TiDB Operator v2 `Cluster` CRD present (`core.pingcap.com/v1alpha1`); TLS with `issuerRef` → cert-manager CRD present |
-| `BackupValidationWebhook` | Create | VolSync `ReplicationSource` CRD present; `BackupDestination` exists and `.status.ready`; cluster exists; backend ≠ Memory |
-| `BackupScheduleValidationWebhook` | Create | VolSync CRD present; `BackupDestination` exists and ready; cluster exists |
-| `BackupDestinationValidationWebhook` | Create, Update | Restic: `repositorySecretRef` secret exists, optional `passwordSecretRef` exists; Rclone: `rcloneConfigSecretRef` secret exists, `destinationPath` non-empty |
+| `BackupValidationWebhook` | Create | Velero `Backup` CRD present; `BackupDestination` exists and `.status.ready`; cluster exists; backend ≠ Memory |
+| `BackupScheduleValidationWebhook` | Create | Velero CRD present; `BackupDestination` exists and ready; cluster exists |
+| `BackupDestinationValidationWebhook` | Create, Update | `credentialSecretRef` secret exists; `bucket` non-empty; `config.s3Url` non-empty |
 
 ### Host Registration
 
@@ -435,7 +502,8 @@ when no default StorageClass is present. TiKV tests require TiDB Operator v2 ins
 (`kubectl apply -f bundle.yaml` from the `core.pingcap.com` releases).
 
 ### E2E Tests (`SurrealDb.Operator.Tests/Integration/`)
-- `BackupE2ETests`: full lifecycle tests against real VolSync + JuiceFS S3 gateway — exercises Backup CR creation, ReplicationSource provisioning, condition transitions (Synchronizing → Complete), and DataVerified verification
+- `BackupE2ETests`: full lifecycle tests against real Velero + JuiceFS S3 gateway — exercises Backup CR creation, VeleroBackup provisioning, condition transitions (Synchronizing → Complete), DataVerified verification, and Restore CR roundtrip (data drop + recovery)
+- Requires: Velero + node-agent installed (`just velero-install`), JuiceFS S3 gateway running, csi-driver-host-path installed, SurrealDB pod running as root
 - Backup condition assertion helpers: `HasCondition(entity, type, status)` pattern used across all backup tests
 
 ## Implementation Notes
