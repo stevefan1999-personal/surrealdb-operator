@@ -1,50 +1,56 @@
-# SurrealDB backup using JuiceFS as the S3 storage backend for VolSync (Restic).
+# SurrealDB backup using Velero with JuiceFS as the S3 storage backend.
 #
-# JuiceFS provides an S3-compatible gateway backed by a local filesystem — useful for
-# development, on-prem, or air-gapped clusters that don't have cloud S3 access.
+# Velero takes a cluster-aware backup of the SurrealDbCluster's resources (Deployment,
+# Service, PVCs, Secrets) plus the volume contents via Kopia file-system backup,
+# then uploads the tarball + per-volume snapshots to a BackupStorageLocation (BSL).
+#
+# JuiceFS provides the S3-compatible object store (POSIX-on-S3 — useful for dev,
+# on-prem, or air-gapped clusters that don't have cloud S3 access).
 #
 # Prerequisites:
-#   1. VolSync installed:
-#        helm repo add backube https://backube.github.io/helm-charts
-#        helm install volsync backube/volsync -n volsync-system --create-namespace
+#   1. JuiceFS S3 gateway running (see deploy/juicefs-s3-gateway.yaml):
+#        kubectl apply -f deploy/juicefs-s3-gateway.yaml
+#      Service: juicefs-s3-gateway.juicefs:9000   bucket name: myjfs
 #
-#   2. JuiceFS S3 gateway deployed via raw manifests (NOT the Helm chart — its init
-#      container lacks volume mounts which breaks SQLite metadata mode).
-#      See deploy/juicefs/ for reference manifests. Key parameters:
-#        - Image: juicedata/mount:ce-v1.3.1
-#        - METAURL: sqlite3:///data/meta.db  (init + main containers must share /data volume)
-#        - MINIO_ROOT_USER / MINIO_ROOT_PASSWORD: S3 gateway credentials
-#        - Service: juicefs-s3-gateway.juicefs:9000
-#        - S3 bucket name = JuiceFS volume name (set during `juicefs format`)
+#   2. Velero v1.18 installed with AWS plugin pointing at the JuiceFS gateway:
+#        just velero-install
+#      (or follow docs/research/12-velero-architecture.md §7 for the manual command)
 #
 # kubectl apply -f samples/deploy/examples/16-backup-juicefs.yaml
 ---
-# Credentials for the JuiceFS S3 gateway.
-# RESTIC_REPOSITORY points to the JuiceFS volume ("myjfs") via the S3 gateway service.
-# The bucket name must match the JuiceFS volume name used during `juicefs format ... myjfs`.
+# AWS-style credentials file referenced by the BackupDestination.
+# The operator copies this Secret into the velero namespace (under the same key)
+# when provisioning the owned BackupStorageLocation.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: juicefs-restic-repo
+  name: juicefs-velero-creds
 type: Opaque
 stringData:
-  RESTIC_REPOSITORY: "s3:http://juicefs-s3-gateway.juicefs:9000/myjfs"
-  RESTIC_PASSWORD: "change-me-restic-encryption-password"
-  AWS_ACCESS_KEY_ID: "admin"
-  AWS_SECRET_ACCESS_KEY: "change-me-juicefs-secret-key"
+  cloud: |
+    [default]
+    aws_access_key_id = admin
+    aws_secret_access_key = 12345678
 ---
-# BackupDestination declares WHERE backups are stored.
-# Ready=true once the operator validates the Restic repository is accessible.
+# BackupDestination wraps a Velero BackupStorageLocation.
+# The operator owns a BSL named "{ns}-{name}-bsl" in the velero namespace.
+# status.bslName + status.phase pass-through Velero's BSL state.
 apiVersion: surrealdb.io/v1alpha1
 kind: BackupDestination
 metadata:
   name: juicefs-local
 spec:
-  method: restic
-  restic:
-    repositorySecretRef:
-      name: juicefs-restic-repo
-    pruneIntervalDays: 7
+  provider: aws
+  bucket: myjfs
+  prefix: surrealdb
+  config:
+    region: minio
+    s3ForcePathStyle: "true"
+    s3Url: http://juicefs-s3-gateway.juicefs:9000
+  credentialSecretRef:
+    name: juicefs-velero-creds
+    key: cloud
+  backupSyncPeriod: 1m
 ---
 # Auth secret for the SurrealDB cluster.
 apiVersion: v1
@@ -56,7 +62,8 @@ stringData:
   password: supersecret
 ---
 # RocksDB cluster with persistent storage.
-# The operator auto-creates a PVC named "{cluster}-data" which VolSync will back up.
+# The operator auto-creates a PVC named "{cluster}-data".
+# Velero's Kopia FSB will back up the PVC contents during the backup.
 apiVersion: surrealdb.io/v1alpha1
 kind: SurrealDbCluster
 metadata:
@@ -80,15 +87,20 @@ spec:
     type: ClusterIP
     port: 8000
 ---
-# Manual Backup CR — triggers a one-shot backup of the cluster's data PVC.
-# Status transitions: Waiting → InProgress → Active (tracked via status.phase)
+# Manual Backup CR — triggers a one-shot Velero Backup.
+# Status transitions:
+#   (no conditions)              → Waiting equivalent
+#   Synchronizing=True           → Velero phase ∈ {New, InProgress, WaitingForPluginOperations}
+#   Complete=True                → Velero phase = Completed
+#   Failed=True                  → Velero phase ∈ {Failed, PartiallyFailed, FailedValidation}
+#   Expired=True                 → Our retention pass marks it (Velero TTL also fires)
+#   DataVerified=True/False      → Periodic check that Velero Backup CR still exists
 #
-# For RocksDB: operator freezes the Deployment (scale to 0), backs up the PVC
-# via a VolSync ReplicationSource, then restores replicas.
+# For RocksDB: operator freezes the Deployment (scale to 0), creates the Velero Backup,
+# then restores replicas — guarantees crash-consistency for the single-writer LOCK.
 #
-# For TiKV: operator creates one ReplicationSource per TiKV data PVC, discovered
-# by label (pingcap.com/component=tikv). TiDB Operator v2 uses random pod suffixes
-# so PVCs cannot be named by ordinal index.
+# For TiKV: operator does NOT freeze (TiKV is distributed). One Velero Backup
+# selects all TiKV pods via labels and Kopia backs up every PVC consistently.
 apiVersion: surrealdb.io/v1alpha1
 kind: Backup
 metadata:
@@ -98,3 +110,17 @@ spec:
     name: rocksdb-juicefs
   destinationRef:
     name: juicefs-local
+---
+# Restore CR — recreates the cluster's resources + data from a previous Backup.
+# The restore is namespace-scoped: pass NamespaceMapping to restore into a different
+# namespace, or omit it to restore in-place.
+#
+# (Commented out by default — uncomment after the Backup above reaches Complete=True.)
+#apiVersion: surrealdb.io/v1alpha1
+#kind: Restore
+#metadata:
+#  name: rocksdb-juicefs-restore-1
+#spec:
+#  backupRef:
+#    name: rocksdb-juicefs-backup-1
+#  restorePVs: true
