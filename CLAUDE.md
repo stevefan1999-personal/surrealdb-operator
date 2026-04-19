@@ -3,7 +3,7 @@
 ## Project Overview
 A Kubernetes operator for managing SurrealDB clusters, built with KubeOps (.NET 10).
 Manages SurrealDB deployment, TiKV storage backend (via TiDB Operator v2), TLS (via cert-manager),
-automated backups (via VolSync), and auto-generated auth secrets.
+automated backups (via Velero v1.18), and auto-generated auth secrets.
 
 ## Tech Stack
 - **.NET 10.0** with KubeOps 10.3.2 + KubeOps.Operator.Web (webhooks)
@@ -13,14 +13,17 @@ automated backups (via VolSync), and auto-generated auth secrets.
 - **Testing**: TUnit 1.0.0 + NSubstitute
 - **Code quality**: SonarQube + dotnet-sonarscanner + .editorconfig
 - **SurrealDB SDK**: surrealdb.net git submodule (main branch, v3 compatible)
+- **Backup engine**: Velero v1.18.0 + velero-plugin-for-aws v1.14.0 + node-agent (Kopia FSB uploader)
 
 ## Project Structure
 ```
 SurrealDb.Operator.Crd/       → CRD entity definitions
   External/                   →   TikvCluster, TikvPDGroup, TikvTiKVGroup (TiDB v2)
-                              →   ReplicationSource (VolSync), Certificate (cert-manager)
+                              →   VeleroBackup, VeleroRestore, VeleroSchedule,
+                                  VeleroDeleteBackupRequest, BackupStorageLocation (Velero)
+                              →   Certificate (cert-manager)
 SurrealDb.Operator/           → Operator binary
-  Controllers/                →   SurrealDbCluster, Backup, BackupDestination, BackupSchedule
+  Controllers/                →   SurrealDbCluster, Backup, BackupDestination, BackupSchedule, Restore
   Extensions/                 →   TikvReconciler, TlsReconciler, BackupReconciler, KubernetesExtensions
   Webhooks/                   →   Validation webhooks for all CRDs
   Finalizers/                 →   SurrealDbClusterFinalizer
@@ -32,7 +35,7 @@ surrealdb.net/                → Git submodule: SurrealDB .NET SDK (main branch
 deploy/                       → Kustomize manifests (base/production/local) + CRDs
   juicefs-s3-gateway.yaml     →   JuiceFS S3 gateway deployment manifest
 generated/                    → Source-generated files (KubeOps generators, gitignored)
-docs/                         → Research (11 docs), architecture, design
+docs/                         → Research (13 docs), architecture, design
 ```
 
 ## Quick Reference (Justfile)
@@ -52,15 +55,18 @@ just deploy-samples     # deploy sample apps + SurrealDbCluster CR
 just demo               # run console demo app
 just sonar              # full SonarQube analysis
 just clean              # clean build artifacts
+just velero-install     # install Velero v1.18 + aws plugin + node-agent (k0s paths patched)
+just velero-uninstall   # uninstall Velero from the cluster
 ```
 
 ## CRDs Managed by This Operator
 | CRD | Group | Purpose |
 |-----|-------|---------|
 | SurrealDbCluster | surrealdb.io | Root CR for a SurrealDB deployment |
-| BackupDestination | surrealdb.io | WHERE: Restic or Rclone backup target |
+| BackupDestination | surrealdb.io | WHERE: S3-compatible backup target (Velero BSL config) |
 | Backup | surrealdb.io | WHAT: single backup with lifecycle |
 | BackupSchedule | surrealdb.io | WHEN: cron schedule + retention + GC |
+| Restore | surrealdb.io | HOW: restore from a named Backup into a cluster |
 
 ## External CRD Stubs (not managed, just referenced)
 | Stub | Group | Owner |
@@ -68,7 +74,11 @@ just clean              # clean build artifacts
 | TikvCluster (Cluster) | core.pingcap.com | TiDB Operator v2 |
 | TikvPDGroup (PDGroup) | core.pingcap.com | TiDB Operator v2 |
 | TikvTiKVGroup (TiKVGroup) | core.pingcap.com | TiDB Operator v2 |
-| ReplicationSource | volsync.backube | VolSync |
+| VeleroBackup (Backup) | velero.io | Velero |
+| VeleroRestore (Restore) | velero.io | Velero |
+| VeleroSchedule (Schedule) | velero.io | Velero |
+| VeleroDeleteBackupRequest (DeleteBackupRequest) | velero.io | Velero |
+| BackupStorageLocation | velero.io | Velero |
 | Certificate | cert-manager.io | cert-manager |
 
 ## Conventions
@@ -123,21 +133,33 @@ just clean              # clean build artifacts
 - Two modes: managed (issuerRef → Certificate CR) or BYO (secretName only)
 
 ### Backup
-- BackupDestination validates secrets exist at admission time (webhook)
+- BackupDestination validates credential secrets exist at admission time (webhook)
 - Memory backend cannot be backed up — webhook denies it
-- RocksDB freeze: scale Deployment to 0, backup PVC, restore replicas
-- VolSync field: `repository` (not `repoSecretRef`) — was a silent failure bug
-- VolSync requires `copyMethod` on ResticSpec/RcloneSpec (Direct, None, Clone, Snapshot) — omitting it silently fails
-- `copyMethod` on ReplicationSource is silently dropped by KubernetesClient's JSON serialization pipeline (source-generated `JsonTypeInfoResolver` doesn't know external CRD types) — must apply JSON merge patch via raw `IKubernetes` client after creation
 - Status updates: always re-fetch entity before `UpdateStatusAsync` to prevent 409 Conflict (use `CommitStatusAsync` pattern)
 - Conditions-only model: Backup lifecycle uses conditions (Synchronizing, Complete, Failed, Expired, DataVerified) instead of Phase enum
-- Active backups are periodically verified: DataVerified condition checks if owned ReplicationSources still exist
+- Active backups are periodically verified: DataVerified condition checks if owned VeleroBackup CRs still exist in the velero namespace
+
+### Velero
+- **FSB needs a running pod**: Velero File System Backup (Kopia uploader) requires the pod to be running with the PVC mounted — the old "scale to 0 for RocksDB consistency" strategy is incompatible and has been dropped. Pod must be RUNNING for `PodVolumeBackup` to be created; if the pod is absent, FSB is silently skipped.
+- **CSI driver required**: Velero FSB does NOT support `hostPath` PVs (rancher `local-path` SC creates these). Must install `csi-driver-host-path` (kubernetes-csi/csi-driver-host-path) and use a CSI-backed StorageClass for PVCs to be backed up.
+- **k0s path patches**: node-agent DaemonSet and csi-driver-host-path need kubelet paths patched to `/var/lib/k0s/kubelet/...` instead of the default `/var/lib/kubelet/...`. `just velero-install` handles this automatically.
+- **SecurityContext for csi-hostpath PVs**: SurrealDB pod must run as root (`runAsUser: 0, fsGroup: 0`) for csi-hostpath PV permissions, or set `fsGroup` to match the surreal binary's UID.
+- **Cross-namespace ownership**: operator creates Velero CRs in the `velero` namespace; Kubernetes forbids cross-namespace owner references. Track via labels (`surrealdb.io/backup-name`, `surrealdb.io/namespace`) instead.
+- **BackupSchedule → VeleroSchedule**: `BackupScheduleController` no longer runs its own cron ticker — it creates a `velero.io/Schedule` CR. Velero spawns `velero.io/Backup` CRs on schedule; the controller mirrors those back as `surrealdb.io/Backup` CRs so our retention/GC pipeline still applies.
+- **Velero Backup phase mapping**:
+  | Velero phase | Our condition |
+  |---|---|
+  | New, Queued, InProgress, WaitingForPluginOperations | Synchronizing=True |
+  | Completed | Complete=True, Synchronizing=False |
+  | Failed, PartiallyFailed, FailedValidation | Failed=True |
+- **BSL per BackupDestination**: `BackupDestinationController` owns one `BackupStorageLocation` in the velero namespace per destination CR. The BSL points at the JuiceFS S3 gateway (or any S3-compatible endpoint).
+- **SSA-patch pattern**: same JSON merge / SSA patch approach used for VolSync now applies to Velero Backup, Restore, Schedule, and BSL CRs.
 
 ### KubernetesClient JSON Serialization
 - KubernetesClient 19.x uses `JsonTypeInfoResolver.Combine(SourceGenerationContext.Default, new DefaultJsonTypeInfoResolver())`
 - `SourceGenerationContext` only knows built-in V1* types — custom CRD stub properties may be silently dropped during serialization
 - Workaround: use `IKubernetes.CustomObjects.PatchNamespacedCustomObjectAsync` with JSON merge patches for fields dropped by typed serialization
-- This affects ALL external CRD stubs (ReplicationSource, Certificate, etc.) where we add properties not in the upstream type definition
+- This affects ALL external CRD stubs (Velero CRs, Certificate, etc.) where we add properties not in the upstream type definition
 
 ### JuiceFS S3 Gateway (for backup E2E testing)
 - Deploy via **raw manifests** (NOT Helm — chart's init container lacks volume mounts, breaks SQLite mode)
@@ -153,14 +175,15 @@ just clean              # clean build artifacts
 | Component | Namespace | Status |
 |-----------|-----------|--------|
 | TiDB Operator v2 | tidb-admin | Installed |
-| VolSync | volsync-system | Installed |
 | cert-manager | cert-manager | Installed |
 | SonarQube | sonarqube | Installed (NodePort) |
 | SurrealDB Operator | surrealdb-operator-system | Deployed |
 | JuiceFS S3 Gateway | juicefs | Deployed (raw manifests, service: juicefs-s3-gateway.juicefs:9000) |
+| Velero v1.18 | velero | Installed (node-agent DS, aws plugin, k0s paths patched) |
+| csi-driver-host-path | kube-system | Installed (CSI driver required for Velero FSB on k0s) |
 
 ## Architecture
-See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (11 research docs).
+See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (13 research docs).
 
 ## Research Documents
 | # | Topic |
@@ -168,11 +191,13 @@ See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/resear
 | 01 | SurrealDB deployment architecture |
 | 02 | TiKV operator architecture (v1) |
 | 03 | KubeOps SDK patterns |
-| 04 | VolSync backup integration |
+| 04 | VolSync backup integration (superseded) |
 | 05 | Helm chart analysis |
 | 06 | SurrealDB .NET SDK |
 | 07 | cert-manager integration |
 | 08 | Backup system redesign (3-CRD) |
 | 09 | Code quality (SonarQube) |
 | 10 | TiDB Operator v2 migration |
-| 11 | JuiceFS + VolSync backup |
+| 11 | JuiceFS + VolSync backup (superseded) |
+| 12 | Velero architecture reference |
+| 13 | Velero migration plan (executed) |
