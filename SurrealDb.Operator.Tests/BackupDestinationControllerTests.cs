@@ -10,22 +10,21 @@ using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Controllers;
+using SurrealDb.Operator.Extensions;
 
 namespace SurrealDb.Operator.Tests;
 
 public class BackupDestinationControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
-  private readonly IKubernetes _kubernetes = Substitute.For<IKubernetes>();
-  private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
+  private readonly IKubernetesCustomObjects _customObjects = Substitute.For<IKubernetesCustomObjects>();
   private readonly BackupDestinationController _controller;
 
   public BackupDestinationControllerTests()
   {
-    _kubernetes.CustomObjects.Returns(_customObjects);
     _controller = new BackupDestinationController(
       _client,
-      _kubernetes,
+      _customObjects,
       NullLogger<BackupDestinationController>.Instance);
   }
 
@@ -93,23 +92,21 @@ public class BackupDestinationControllerTests
       .Returns(new V1Secret { Metadata = new V1ObjectMeta { Name = mirroredSecretName } });
 
     // BSL patch via SSA succeeds.
-    _customObjects.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>())
+    _customObjects.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
+      cancellationToken: Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     // BSL status read returns bslPhase.
     var statusJson = JsonSerializer.Serialize(new { status = new { phase = bslPhase } });
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "velero.io", "v1", "velero", "backupstoragelocations", bslName,
       Arg.Any<CancellationToken>())
       .Returns(_ => Task.FromResult<object>(statusJson));
 
     // Status patch on our CR succeeds.
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(), "surrealdb.io", "v1alpha1", ns, "backupdestinations", dest.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", ns, "backupdestinations", dest.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
@@ -125,9 +122,8 @@ public class BackupDestinationControllerTests
   {
     var dest = MakeDestination(bucket: "");
     SetupHappyPath(dest); // only partially matters — validation fires first
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(), "surrealdb.io", "v1alpha1", Arg.Any<string?>(), "backupdestinations", dest.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", Arg.Any<string>(), "backupdestinations", dest.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
     _client.UpdateAsync(Arg.Any<BackupDestination>(), Arg.Any<CancellationToken>())
@@ -145,9 +141,8 @@ public class BackupDestinationControllerTests
   public async Task ReconcileAsync_MarksNotReady_WhenCredentialSecretRefNameIsEmpty()
   {
     var dest = MakeDestination(credSecretName: "");
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(), "surrealdb.io", "v1alpha1", Arg.Any<string?>(), "backupdestinations", dest.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", Arg.Any<string>(), "backupdestinations", dest.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
     _client.UpdateAsync(Arg.Any<BackupDestination>(), Arg.Any<CancellationToken>())
@@ -164,9 +159,8 @@ public class BackupDestinationControllerTests
     var dest = MakeDestination();
     _client.GetAsync<V1Secret>("juicefs-creds", "default", Arg.Any<CancellationToken>())
       .Returns((V1Secret?)null);
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(), "surrealdb.io", "v1alpha1", "default", "backupdestinations", dest.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", "default", "backupdestinations", dest.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
     _client.UpdateAsync(Arg.Any<BackupDestination>(), Arg.Any<CancellationToken>())
@@ -191,9 +185,8 @@ public class BackupDestinationControllerTests
     };
     _client.GetAsync<V1Secret>("juicefs-creds", "default", Arg.Any<CancellationToken>())
       .Returns(secret);
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(), "surrealdb.io", "v1alpha1", "default", "backupdestinations", dest.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", "default", "backupdestinations", dest.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
     _client.UpdateAsync(Arg.Any<BackupDestination>(), Arg.Any<CancellationToken>())
@@ -233,10 +226,9 @@ public class BackupDestinationControllerTests
     await _controller.ReconcileAsync(dest, CancellationToken.None);
 
     var expectedBslName = BackupDestinationController.GetBslName("default", "test-dest");
-    await _customObjects.Received().PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "backupstoragelocations", expectedBslName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>());
+    await _customObjects.Received().PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", expectedBslName,
+      cancellationToken: Arg.Any<CancellationToken>());
   }
 
   [Test]
@@ -247,10 +239,9 @@ public class BackupDestinationControllerTests
 
     string? capturedJson = null;
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
-    _customObjects.When(c => c.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>()))
+    _customObjects.When(c => c.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
+      cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -277,10 +268,9 @@ public class BackupDestinationControllerTests
 
     string? capturedJson = null;
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
-    _customObjects.When(c => c.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>()))
+    _customObjects.When(c => c.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
+      cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -387,18 +377,16 @@ public class BackupDestinationControllerTests
   {
     var dest = MakeDestination();
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
-    _customObjects.DeleteNamespacedCustomObjectAsync(
+    _customObjects.DeleteAsync(
       "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
-      Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     await _controller.DeletedAsync(dest, CancellationToken.None);
 
-    await _customObjects.Received().DeleteNamespacedCustomObjectAsync(
+    await _customObjects.Received().DeleteAsync(
       "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
-      Arg.Any<string?>(), Arg.Any<CancellationToken>());
+      Arg.Any<CancellationToken>());
   }
 
   [Test]
@@ -408,10 +396,9 @@ public class BackupDestinationControllerTests
     var mirroredSecretName = BackupDestinationController.GetMirroredSecretName("default", "test-dest");
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
 
-    _customObjects.DeleteNamespacedCustomObjectAsync(
+    _customObjects.DeleteAsync(
       "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
-      Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     var mirroredSecret = new V1Secret
@@ -435,10 +422,9 @@ public class BackupDestinationControllerTests
   {
     var dest = MakeDestination();
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
-    _customObjects.DeleteNamespacedCustomObjectAsync(
+    _customObjects.DeleteAsync(
       "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
-      Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
     _client.GetAsync<V1Secret>(
       BackupDestinationController.GetMirroredSecretName("default", "test-dest"),

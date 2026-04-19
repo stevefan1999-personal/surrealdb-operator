@@ -11,6 +11,7 @@ using KubeOps.KubernetesClient;
 using Microsoft.Extensions.Logging;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Crd.External;
+using SurrealDb.Operator.Extensions;
 
 namespace SurrealDb.Operator.Controllers;
 
@@ -19,12 +20,10 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(VeleroRestore), Verbs = RbacVerb.All)]
 public class RestoreController(
   IKubernetesClient client,
-  IKubernetes kubernetes,
+  IKubernetesCustomObjects customObjects,
   ILogger<RestoreController> logger
 ) : IEntityController<Restore>
 {
-  private ICustomObjectsOperations customObjects => kubernetes.CustomObjects;
-
   private const string VeleroNamespace = "velero";
 
   private static readonly TimeSpan ShortRequeue = TimeSpan.FromSeconds(30);
@@ -196,7 +195,7 @@ public class RestoreController(
       veleroRestoreName, veleroBackupName);
     try
     {
-      await customObjects.CreateNamespacedCustomObjectAsync(
+      await customObjects.CreateAsync(
         JsonSerializer.Deserialize<object>(restoreJson),
         "velero.io", "v1", VeleroNamespace, "restores",
         cancellationToken: ct);
@@ -213,7 +212,7 @@ public class RestoreController(
   {
     try
     {
-      var raw = await customObjects.GetNamespacedCustomObjectAsync(
+      var raw = await customObjects.GetAsync(
         "velero.io", "v1", VeleroNamespace, "restores", veleroRestoreName,
         cancellationToken: ct);
       var json = raw.ToString() ?? "{}";
@@ -265,7 +264,7 @@ public class RestoreController(
     var statusJson = JsonSerializer.Serialize(entity.Status, StatusJsonOptions);
     var patchJson = $"{{\"status\":{statusJson}}}";
     logger.LogInformation("CommitStatus Restore {Namespace}/{Name}: {Json}", ns, name, patchJson);
-    await customObjects.PatchNamespacedCustomObjectStatusAsync(
+    await customObjects.PatchStatusAsync(
       new V1Patch(patchJson, V1Patch.PatchType.MergePatch),
       "surrealdb.io", "v1alpha1", ns, "restores", name,
       cancellationToken: ct);
@@ -274,7 +273,7 @@ public class RestoreController(
   private async Task<List<V1Condition>?> FetchConditionsAsync(
     string name, string ns, CancellationToken ct)
   {
-    var raw = await customObjects.GetNamespacedCustomObjectAsync(
+    var raw = await customObjects.GetAsync(
       "surrealdb.io", "v1alpha1", ns, "restores", name,
       cancellationToken: ct);
     var json = raw.ToString() ?? "{}";

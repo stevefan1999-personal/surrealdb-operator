@@ -22,12 +22,10 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(VeleroDeleteBackupRequest), Verbs = RbacVerb.All)]
 public class BackupScheduleController(
   IKubernetesClient client,
-  IKubernetes kubernetes,
+  IKubernetesCustomObjects customObjects,
   ILogger<BackupScheduleController> logger
 ) : IEntityController<BackupSchedule>
 {
-  private ICustomObjectsOperations customObjects => kubernetes.CustomObjects;
-
   private const string VeleroNamespace = "velero";
   private const string FinalizerName = "surrealdb.io/schedule-finalizer";
   private const string ScheduleLabel = "surrealdb.io/schedule";
@@ -193,7 +191,7 @@ public class BackupScheduleController(
     logger.LogInformation("Applying Velero Schedule {Name} in velero namespace", veleroScheduleName);
     try
     {
-      await customObjects.PatchNamespacedCustomObjectAsync(
+      await customObjects.PatchAsync(
         new V1Patch(scheduleJson, V1Patch.PatchType.ApplyPatch),
         "velero.io", "v1", VeleroNamespace, "schedules", veleroScheduleName,
         fieldManager: "surrealdb-operator", force: true,
@@ -211,7 +209,7 @@ public class BackupScheduleController(
   {
     try
     {
-      await customObjects.DeleteNamespacedCustomObjectAsync(
+      await customObjects.DeleteAsync(
         "velero.io", "v1", VeleroNamespace, "schedules", veleroScheduleName,
         cancellationToken: ct);
       logger.LogInformation("Deleted Velero Schedule {Name}", veleroScheduleName);
@@ -473,7 +471,7 @@ public class BackupScheduleController(
 
       try
       {
-        await customObjects.CreateNamespacedCustomObjectAsync(
+        await customObjects.CreateAsync(
           JsonSerializer.Deserialize<object>(dbrJson),
           "velero.io", "v1", VeleroNamespace, "deletebackuprequests",
           cancellationToken: ct);
@@ -498,7 +496,7 @@ public class BackupScheduleController(
   {
     try
     {
-      var raw = await customObjects.GetNamespacedCustomObjectAsync(
+      var raw = await customObjects.GetAsync(
         "velero.io", "v1", VeleroNamespace, "schedules", veleroScheduleName,
         cancellationToken: ct);
       var json = raw.ToString() ?? "{}";

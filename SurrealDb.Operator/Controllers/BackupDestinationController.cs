@@ -20,12 +20,10 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(BackupStorageLocation), Verbs = RbacVerb.All)]
 public class BackupDestinationController(
   IKubernetesClient client,
-  IKubernetes kubernetes,
+  IKubernetesCustomObjects customObjects,
   ILogger<BackupDestinationController> logger
 ) : IEntityController<BackupDestination>
 {
-  private ICustomObjectsOperations customObjects => kubernetes.CustomObjects;
-
   private const string VeleroNamespace = "velero";
   private const string FinalizerName = "surrealdb.io/destination-finalizer";
 
@@ -221,7 +219,7 @@ public class BackupDestinationController(
     logger.LogInformation("Applying BSL {Name} in velero namespace", bslName);
     try
     {
-      await customObjects.PatchNamespacedCustomObjectAsync(
+      await customObjects.PatchAsync(
         new V1Patch(bslJson, V1Patch.PatchType.ApplyPatch),
         "velero.io", "v1", VeleroNamespace, "backupstoragelocations", bslName,
         fieldManager: "surrealdb-operator", force: true,
@@ -239,7 +237,7 @@ public class BackupDestinationController(
   {
     try
     {
-      var raw = await customObjects.GetNamespacedCustomObjectAsync(
+      var raw = await customObjects.GetAsync(
         "velero.io", "v1", VeleroNamespace, "backupstoragelocations", bslName,
         cancellationToken: ct);
       var json = raw.ToString() ?? "{}";
@@ -272,7 +270,7 @@ public class BackupDestinationController(
     // Delete BSL
     try
     {
-      await customObjects.DeleteNamespacedCustomObjectAsync(
+      await customObjects.DeleteAsync(
         "velero.io", "v1", VeleroNamespace, "backupstoragelocations", bslName,
         cancellationToken: ct);
       logger.LogInformation("Deleted BSL {Name} from velero namespace", bslName);
@@ -337,7 +335,7 @@ public class BackupDestinationController(
     var statusJson = JsonSerializer.Serialize(entity.Status, StatusJsonOptions);
     var patchJson = $"{{\"status\":{statusJson}}}";
     logger.LogInformation("CommitStatus BackupDestination {Namespace}/{Name}: {Json}", ns, name, patchJson);
-    await customObjects.PatchNamespacedCustomObjectStatusAsync(
+    await customObjects.PatchStatusAsync(
       new V1Patch(patchJson, V1Patch.PatchType.MergePatch),
       "surrealdb.io", "v1alpha1", ns, "backupdestinations", name,
       cancellationToken: ct);

@@ -19,16 +19,14 @@ namespace SurrealDb.Operator.Tests;
 public class BackupControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
-  private readonly IKubernetes _kubernetes = Substitute.For<IKubernetes>();
-  private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
+  private readonly IKubernetesCustomObjects _customObjects = Substitute.For<IKubernetesCustomObjects>();
   private readonly BackupController _controller;
 
   public BackupControllerTests()
   {
-    _kubernetes.CustomObjects.Returns(_customObjects);
     _controller = new BackupController(
       _client,
-      _kubernetes,
+      _customObjects,
       NullLogger<BackupController>.Instance);
   }
 
@@ -152,7 +150,7 @@ public class BackupControllerTests
     var ns = backup.Metadata.NamespaceProperty ?? "default";
 
     // Return current conditions so ReconcileAsync works with them.
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "surrealdb.io", "v1alpha1", ns, "backups", backup.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ =>
@@ -171,10 +169,9 @@ public class BackupControllerTests
       });
 
     // Accept all status patch calls.
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(),
       "surrealdb.io", "v1alpha1", ns, "backups", backup.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
 
@@ -185,7 +182,7 @@ public class BackupControllerTests
     else if (backup.Status.VeleroBackupName != null)
     {
       // Default: return the velero backup as missing (404).
-      _customObjects.GetNamespacedCustomObjectAsync(
+      _customObjects.GetAsync(
         "velero.io", "v1", "velero", "backups", backup.Status.VeleroBackupName,
         Arg.Any<CancellationToken>())
         .ThrowsAsync(NotFoundException());
@@ -207,7 +204,7 @@ public class BackupControllerTests
         ? new { itemsBackedUp, totalItems }
         : (object?)null,
     });
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "velero.io", "v1", "velero", "backups", veleroBackupName,
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync($"{{\"status\":{statusJson}}}"));
@@ -230,9 +227,8 @@ public class BackupControllerTests
       });
 
     // Accept Velero backup creation.
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
   }
@@ -351,9 +347,8 @@ public class BackupControllerTests
     _client.GetAsync<SurrealDbCluster>(
       cluster.Metadata.Name, Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(cluster);
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
 
@@ -373,9 +368,8 @@ public class BackupControllerTests
     await ReconcileAsync(backup);
 
     // Velero Backup must be created in the velero namespace via CreateNamespacedCustomObjectAsync.
-    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+    await _customObjects.Received().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -388,9 +382,8 @@ public class BackupControllerTests
     SetupWaitingHappyPath(cluster, destination);
 
     string? capturedJson = null;
-    _customObjects.When(c => c.CreateNamespacedCustomObjectAsync(
+    _customObjects.When(c => c.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>()))
       .Do(c => capturedJson = JsonSerializer.Serialize(c.Args()[0]));
 
@@ -415,14 +408,12 @@ public class BackupControllerTests
       cluster.Metadata.Name, Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(cluster);
     string? capturedJson = null;
-    _customObjects.When(c => c.CreateNamespacedCustomObjectAsync(
+    _customObjects.When(c => c.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>()))
       .Do(c => capturedJson = JsonSerializer.Serialize(c.Args()[0]));
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
 
@@ -444,9 +435,8 @@ public class BackupControllerTests
     SetupWaitingHappyPath(cluster, destination);
 
     string? capturedJson = null;
-    _customObjects.When(c => c.CreateNamespacedCustomObjectAsync(
+    _customObjects.When(c => c.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>()))
       .Do(c => capturedJson = JsonSerializer.Serialize(c.Args()[0]));
 
@@ -583,9 +573,8 @@ public class BackupControllerTests
       .Returns((SurrealDbCluster?)null);
 
     // DeleteBackupRequest must be created on timeout.
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
 
@@ -607,18 +596,16 @@ public class BackupControllerTests
     _client.GetAsync<SurrealDbCluster>(
       Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns((SurrealDbCluster?)null);
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
 
     await ReconcileAsync(backup);
 
-    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+    await _customObjects.Received().CreateAsync(
       Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains(veleroBackupName)),
       "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -690,7 +677,7 @@ public class BackupControllerTests
       complete: true,
       veleroBackupName: veleroBackupName);
     // Velero Backup is gone.
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "velero.io", "v1", "velero", "backups", veleroBackupName,
       Arg.Any<CancellationToken>())
       .ThrowsAsync(NotFoundException());
@@ -722,18 +709,16 @@ public class BackupControllerTests
   {
     var veleroBackupName = "velero-bak-abc123";
     var backup = MakeBackup(veleroBackupName: veleroBackupName);
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync(new object()));
 
     await _controller.DeletedAsync(backup, CancellationToken.None);
 
-    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+    await _customObjects.Received().CreateAsync(
       Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains(veleroBackupName)),
       "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -746,9 +731,8 @@ public class BackupControllerTests
     var result = await _controller.DeletedAsync(backup, CancellationToken.None);
 
     await Assert.That(result).IsNotNull();
-    await _customObjects.DidNotReceive().CreateNamespacedCustomObjectAsync(
+    await _customObjects.DidNotReceive().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -762,9 +746,8 @@ public class BackupControllerTests
     var result = await ReconcileAsync(backup);
 
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromMinutes(5));
-    await _customObjects.DidNotReceive().CreateNamespacedCustomObjectAsync(
+    await _customObjects.DidNotReceive().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -776,9 +759,8 @@ public class BackupControllerTests
     var result = await ReconcileAsync(backup);
 
     await Assert.That(result.RequeueAfter).IsEqualTo(TimeSpan.FromMinutes(5));
-    await _customObjects.DidNotReceive().CreateNamespacedCustomObjectAsync(
+    await _customObjects.DidNotReceive().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "backups",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 }

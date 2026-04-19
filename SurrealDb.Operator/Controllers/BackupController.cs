@@ -25,12 +25,10 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(VeleroDeleteBackupRequest), Verbs = RbacVerb.All)]
 public class BackupController(
   IKubernetesClient client,
-  IKubernetes kubernetes,
+  IKubernetesCustomObjects customObjects,
   ILogger<BackupController> logger
 ) : IEntityController<Backup>
 {
-  private ICustomObjectsOperations customObjects => kubernetes.CustomObjects;
-
   private const string VeleroNamespace = "velero";
   private const string FinalizerName = "surrealdb.io/backup-finalizer";
 
@@ -384,7 +382,7 @@ public class BackupController(
 
     try
     {
-      await customObjects.CreateNamespacedCustomObjectAsync(
+      await customObjects.CreateAsync(
         JsonSerializer.Deserialize<object>(backupJson),
         "velero.io", "v1", VeleroNamespace, "backups",
         cancellationToken: ct);
@@ -421,7 +419,7 @@ public class BackupController(
       dbrName, veleroBackupName);
     try
     {
-      await customObjects.CreateNamespacedCustomObjectAsync(
+      await customObjects.CreateAsync(
         JsonSerializer.Deserialize<object>(dbrJson),
         "velero.io", "v1", VeleroNamespace, "deletebackuprequests",
         cancellationToken: ct);
@@ -443,7 +441,7 @@ public class BackupController(
   {
     try
     {
-      var raw = await customObjects.GetNamespacedCustomObjectAsync(
+      var raw = await customObjects.GetAsync(
         "velero.io", "v1", VeleroNamespace, "backups", veleroBackupName,
         cancellationToken: ct);
       var json = raw.ToString() ?? "{}";
@@ -552,7 +550,7 @@ public class BackupController(
     var statusJson = JsonSerializer.Serialize(entity.Status, StatusJsonOptions);
     var patchJson = $"{{\"status\":{statusJson}}}";
     logger.LogInformation("CommitStatus Backup {Namespace}/{Name}: {Json}", ns, name, patchJson);
-    await customObjects.PatchNamespacedCustomObjectStatusAsync(
+    await customObjects.PatchStatusAsync(
       new V1Patch(patchJson, V1Patch.PatchType.MergePatch),
       "surrealdb.io", "v1alpha1", ns, "backups", name,
       cancellationToken: ct);
@@ -565,7 +563,7 @@ public class BackupController(
   private async Task<List<V1Condition>?> FetchConditionsAsync(
     string name, string ns, CancellationToken ct)
   {
-    var raw = await customObjects.GetNamespacedCustomObjectAsync(
+    var raw = await customObjects.GetAsync(
       "surrealdb.io", "v1alpha1", ns, "backups", name,
       cancellationToken: ct);
     var json = raw.ToString() ?? "{}";

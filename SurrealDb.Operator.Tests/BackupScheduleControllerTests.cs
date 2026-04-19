@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Crd.External;
+using SurrealDb.Operator.Extensions;
 using SurrealDb.Operator.Controllers;
 
 namespace SurrealDb.Operator.Tests;
@@ -16,16 +17,14 @@ namespace SurrealDb.Operator.Tests;
 public class BackupScheduleControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
-  private readonly IKubernetes _kubernetes = Substitute.For<IKubernetes>();
-  private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
+  private readonly IKubernetesCustomObjects _customObjects = Substitute.For<IKubernetesCustomObjects>();
   private readonly BackupScheduleController _controller;
 
   public BackupScheduleControllerTests()
   {
-    _kubernetes.CustomObjects.Returns(_customObjects);
     _controller = new BackupScheduleController(
       _client,
-      _kubernetes,
+      _customObjects,
       NullLogger<BackupScheduleController>.Instance);
   }
 
@@ -162,14 +161,13 @@ public class BackupScheduleControllerTests
 
     // Velero Schedule apply.
     var veleroScheduleName = $"{ns}-{schedule.Metadata.Name}-sch";
-    _customObjects.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>())
+    _customObjects.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      cancellationToken: Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     // Velero Schedule status read.
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "velero.io", "v1", "velero", "schedules", veleroScheduleName,
       Arg.Any<CancellationToken>())
       .Returns(_ => Task.FromResult<object>("{}"));
@@ -232,11 +230,10 @@ public class BackupScheduleControllerTests
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
-    await _customObjects.Received().PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules",
+    await _customObjects.Received().PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules",
       Arg.Is<string>(n => n == "default-nightly-sch"),
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>());
+      cancellationToken: Arg.Any<CancellationToken>());
   }
 
   [Test]
@@ -247,10 +244,9 @@ public class BackupScheduleControllerTests
 
     string? capturedJson = null;
     var veleroScheduleName = "default-nightly-sch";
-    _customObjects.When(c => c.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>()))
+    _customObjects.When(c => c.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -271,10 +267,9 @@ public class BackupScheduleControllerTests
 
     string? capturedJson = null;
     var veleroScheduleName = "default-nightly-sch";
-    _customObjects.When(c => c.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>()))
+    _customObjects.When(c => c.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -328,12 +323,11 @@ public class BackupScheduleControllerTests
       Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(new List<Backup>());
 
-    _customObjects.PatchNamespacedCustomObjectAsync(
-      Arg.Any<object>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
-      Arg.Any<CancellationToken>())
+    _customObjects.PatchAsync(
+      Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
+      cancellationToken: Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "velero.io", "v1", "velero", "schedules", veleroScheduleName,
       Arg.Any<CancellationToken>())
       .Returns(_ => Task.FromResult<object>("{}"));
@@ -536,18 +530,16 @@ public class BackupScheduleControllerTests
     var expired = MakeExpiredBackup("my-expired-bak", veleroBackupName: "velero-bak-xyz");
     SetupCommonMocks(schedule, new List<Backup> { expired });
 
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
-    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+    await _customObjects.Received().CreateAsync(
       Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains("velero-bak-xyz")),
       "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -560,9 +552,8 @@ public class BackupScheduleControllerTests
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
-    await _customObjects.DidNotReceive().CreateNamespacedCustomObjectAsync(
+    await _customObjects.DidNotReceive().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "deletebackuprequests",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -600,18 +591,16 @@ public class BackupScheduleControllerTests
   public async Task DeletedAsync_DeletesVeleroSchedule_WhenVeleroScheduleNameSet()
   {
     var schedule = MakeSchedule(veleroScheduleName: "default-nightly-sch");
-    _customObjects.DeleteNamespacedCustomObjectAsync(
+    _customObjects.DeleteAsync(
       "velero.io", "v1", "velero", "schedules", "default-nightly-sch",
-      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
-      Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     await _controller.DeletedAsync(schedule, CancellationToken.None);
 
-    await _customObjects.Received().DeleteNamespacedCustomObjectAsync(
+    await _customObjects.Received().DeleteAsync(
       "velero.io", "v1", "velero", "schedules", "default-nightly-sch",
-      Arg.Any<k8s.Models.V1DeleteOptions?>(), Arg.Any<int?>(), Arg.Any<bool?>(), Arg.Any<string?>(),
-      Arg.Any<string?>(), Arg.Any<CancellationToken>());
+      Arg.Any<CancellationToken>());
   }
 
   [Test]

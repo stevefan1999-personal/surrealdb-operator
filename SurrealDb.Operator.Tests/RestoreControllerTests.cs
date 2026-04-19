@@ -10,6 +10,7 @@ using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using SurrealDb.Operator.Crd;
 using SurrealDb.Operator.Crd.External;
+using SurrealDb.Operator.Extensions;
 using SurrealDb.Operator.Controllers;
 
 namespace SurrealDb.Operator.Tests;
@@ -17,16 +18,14 @@ namespace SurrealDb.Operator.Tests;
 public class RestoreControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
-  private readonly IKubernetes _kubernetes = Substitute.For<IKubernetes>();
-  private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
+  private readonly IKubernetesCustomObjects _customObjects = Substitute.For<IKubernetesCustomObjects>();
   private readonly RestoreController _controller;
 
   public RestoreControllerTests()
   {
-    _kubernetes.CustomObjects.Returns(_customObjects);
     _controller = new RestoreController(
       _client,
-      _kubernetes,
+      _customObjects,
       NullLogger<RestoreController>.Instance);
   }
 
@@ -126,7 +125,7 @@ public class RestoreControllerTests
     var ns = restore.Metadata.NamespaceProperty ?? "default";
 
     // FetchConditionsAsync reads restore conditions from raw API.
-    _customObjects.GetNamespacedCustomObjectAsync(
+    _customObjects.GetAsync(
       "surrealdb.io", "v1alpha1", ns, "restores", restore.Metadata.Name,
       Arg.Any<CancellationToken>())
       .Returns(_ =>
@@ -145,10 +144,9 @@ public class RestoreControllerTests
       });
 
     // CommitStatusAsync patches status.
-    _customObjects.PatchNamespacedCustomObjectStatusAsync(
-      Arg.Any<object>(),
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(),
       "surrealdb.io", "v1alpha1", ns, "restores", restore.Metadata.Name,
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
@@ -162,14 +160,14 @@ public class RestoreControllerTests
           ? (DateTime?)DateTime.UtcNow
           : null,
       });
-      _customObjects.GetNamespacedCustomObjectAsync(
+      _customObjects.GetAsync(
         "velero.io", "v1", "velero", "restores", restore.Status.VeleroRestoreName,
         Arg.Any<CancellationToken>())
         .Returns(_ => Task.FromResult<object>($"{{\"status\":{statusJson}}}"));
     }
     else if (restore.Status.VeleroRestoreName != null)
     {
-      _customObjects.GetNamespacedCustomObjectAsync(
+      _customObjects.GetAsync(
         "velero.io", "v1", "velero", "restores", restore.Status.VeleroRestoreName,
         Arg.Any<CancellationToken>())
         .ThrowsAsync(NotFoundException());
@@ -260,17 +258,15 @@ public class RestoreControllerTests
     _client.GetAsync<Backup>("my-backup", Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(MakeCompleteBackup(veleroBackupName: "velero-bak-abc123"));
 
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     await ReconcileAsync(restore);
 
-    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+    await _customObjects.Received().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
@@ -282,14 +278,12 @@ public class RestoreControllerTests
       .Returns(MakeCompleteBackup(veleroBackupName: "velero-bak-abc123"));
 
     string? capturedJson = null;
-    _customObjects.When(c => c.CreateNamespacedCustomObjectAsync(
+    _customObjects.When(c => c.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>()))
       .Do(c => capturedJson = JsonSerializer.Serialize(c.Args()[0]));
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
@@ -310,14 +304,12 @@ public class RestoreControllerTests
       .Returns(MakeCompleteBackup(veleroBackupName: "velero-bak-abc123"));
 
     string? capturedJson = null;
-    _customObjects.When(c => c.CreateNamespacedCustomObjectAsync(
+    _customObjects.When(c => c.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>()))
       .Do(c => capturedJson = JsonSerializer.Serialize(c.Args()[0]));
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
@@ -333,9 +325,8 @@ public class RestoreControllerTests
     var restore = MakeRestore();
     _client.GetAsync<Backup>("my-backup", Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(MakeCompleteBackup(veleroBackupName: "velero-bak-abc123"));
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
@@ -466,18 +457,16 @@ public class RestoreControllerTests
     };
     _client.GetAsync<Backup>("my-backup", Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(MakeCompleteBackup(veleroBackupName: "velero-bak-abc123"));
-    _customObjects.CreateNamespacedCustomObjectAsync(
+    _customObjects.CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     await ReconcileAsync(restore);
 
     // Must still create the Velero Restore.
-    await _customObjects.Received().CreateNamespacedCustomObjectAsync(
+    await _customObjects.Received().CreateAsync(
       Arg.Any<object>(), "velero.io", "v1", "velero", "restores",
-      Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool?>(),
       Arg.Any<CancellationToken>());
   }
 
