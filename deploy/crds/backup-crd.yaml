@@ -35,6 +35,28 @@ spec:
               message:
                 nullable: true
                 type: string
+              veleroBackupName:
+                nullable: true
+                type: string
+              veleroPhase:
+                nullable: true
+                type: string
+              warnings:
+                format: int32
+                nullable: true
+                type: integer
+              errors:
+                format: int32
+                nullable: true
+                type: integer
+              itemsBackedUp:
+                format: int32
+                nullable: true
+                type: integer
+              totalItems:
+                format: int32
+                nullable: true
+                type: integer
               conditions:
                 items:
                   properties:

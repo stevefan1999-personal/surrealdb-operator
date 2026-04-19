@@ -22,6 +22,12 @@ spec:
               lastValidated:
                 nullable: true
                 type: string
+              bslName:
+                nullable: true
+                type: string
+              phase:
+                nullable: true
+                type: string
               conditions:
                 items:
                   properties:
@@ -46,42 +52,28 @@ spec:
             type: object
           spec:
             properties:
-              method:
-                enum:
-                - restic
-                - rclone
+              provider:
                 type: string
-              restic:
+              bucket:
+                type: string
+              prefix:
                 nullable: true
-                properties:
-                  repositorySecretRef:
-                    nullable: true
-                    properties:
-                      name:
-                        type: string
-                    type: object
-                  passwordSecretRef:
-                    nullable: true
-                    properties:
-                      name:
-                        type: string
-                    type: object
-                  pruneIntervalDays:
-                    format: int32
-                    type: integer
+                type: string
+              config:
+                additionalProperties:
+                  type: string
+                nullable: true
                 type: object
-              rclone:
-                nullable: true
+              credentialSecretRef:
                 properties:
-                  rcloneConfigSecretRef:
-                    nullable: true
-                    properties:
-                      name:
-                        type: string
-                    type: object
-                  destinationPath:
+                  name:
+                    type: string
+                  key:
                     type: string
                 type: object
+              backupSyncPeriod:
+                nullable: true
+                type: string
             type: object
         type: object
     served: true

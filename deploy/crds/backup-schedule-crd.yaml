@@ -29,6 +29,16 @@ spec:
               expiredBackups:
                 format: int32
                 type: integer
+              veleroScheduleName:
+                nullable: true
+                type: string
+              lastVeleroBackupName:
+                nullable: true
+                type: string
+              observedScheduleVersion:
+                format: int64
+                nullable: true
+                type: integer
               conditions:
                 items:
                   properties:
