@@ -12,7 +12,7 @@ builder.Services
   .RegisterComponents();
 
 builder.Services.AddSingleton<ICustomObjectsOperations>(sp =>
-  (ICustomObjectsOperations)sp.GetRequiredService<IKubernetes>());
+  sp.GetRequiredService<IKubernetes>().CustomObjects);
 
 builder.Services.AddControllers();
 
