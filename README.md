@@ -4,7 +4,7 @@ A Kubernetes operator for managing [SurrealDB](https://surrealdb.com) clusters, 
 
 ## Overview
 
-The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kubernetes: deployment, storage backend provisioning (TiKV or in-memory), scaling, and automated backups via VolSync.
+The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kubernetes: deployment, storage backend provisioning (TiKV, RocksDB, or in-memory), scaling, TLS via cert-manager, and automated backups via Velero.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -17,8 +17,9 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 │  │  ├─────────────────┤  │   └────────────────────────┘  │
 │  │  │  Backup Ctrl    │──┼──►                            │
 │  │  └─────────────────┘  │   ┌────────────────────────┐  │
-│  └───────────────────────┘   │   VolSync (ext)        │  │
-│                              │   ReplicationSource    │  │
+│  └───────────────────────┘   │   Velero (ext)         │  │
+│                              │   Backup / Schedule /  │  │
+│                              │   Restore / BSL        │  │
 │  ┌───────────┐ ┌───────────┐ └────────────────────────┘  │
 │  │ SurrealDB │ │ SurrealDB │                              │
 │  │ Pod       │ │ Pod       │  tikv://pd:2379             │
@@ -36,10 +37,10 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 - **Multiple storage backends** — `memory` (dev/test), `tikv` (production), `rocksdb` (single-node)
 - **TiKV coordination** — creates and manages `Cluster`, `PDGroup`, and `TiKVGroup` CRs via TiDB Operator v2
 - **Horizontal scaling** — update `spec.surrealdb.replicas` to scale SurrealDB nodes
-- **Automated backups** — VolSync `ReplicationSource` with configurable Restic retention
+- **Automated backups** — Velero-backed `BackupDestination` / `Backup` / `BackupSchedule` / `Restore` CRDs with GFS retention and live data round-trip
 - **Ingress support** — optional Ingress creation with TLS
-- **Health status** — Kubernetes-standard conditions (`Ready`, `TiKVReady`, `BackupHealthy`)
-- **Admission webhooks** — dependency pre-checks deny invalid resources at admission time (missing TiDB Operator, VolSync, cert-manager, or secrets) with clear error messages
+- **Health status** — Kubernetes-standard conditions (`Ready`, `Synchronizing`, `Complete`, `DataVerified`, `Failed`)
+- **Admission webhooks** — dependency pre-checks deny invalid resources at admission time (missing TiDB Operator, Velero, cert-manager, or secrets) with clear error messages
 - **Multi-arch container** — `linux/amd64` and `linux/arm64` images published to GHCR
 
 ## Prerequisites
@@ -48,7 +49,7 @@ The SurrealDB Operator manages the full lifecycle of SurrealDB clusters on Kuber
 |-----------|---------|-----------|
 | Kubernetes | 1.28+ | Yes |
 | [TiDB Operator](https://docs.pingcap.com/tidb-in-kubernetes/v2.0/) | 2.0+ | For `tikv` backend |
-| [VolSync](https://volsync.readthedocs.io/) | 0.9+ | For backups |
+| [Velero](https://velero.io/) | 1.18+ | For backups (`Backup` / `BackupSchedule` / `Restore`); install with `just velero-install` |
 | [cert-manager](https://cert-manager.io/) | 1.13+ | For managed TLS certificates (`spec.tls.issuerRef`) |
 | [just](https://just.systems/) | 1.0+ | For development task runner |
 
@@ -151,20 +152,10 @@ spec:
   service:
     type: ClusterIP
     port: 8000
-
-  backup:
-    enabled: true
-    schedule: "0 */6 * * *"
-    repositorySecretRef:
-      name: restic-config
-    retain:
-      hourly: 6
-      daily: 5
-      weekly: 4
-      monthly: 2
-      yearly: 1
-    pruneIntervalDays: 14
 ```
+
+Backups are configured separately via `BackupDestination` and `BackupSchedule` CRDs — see
+[Backup System](#backup-system) below.
 
 ### Check cluster status
 
@@ -309,16 +300,17 @@ EOF
 
 Backups are configured via three independent CRDs rather than `spec.backup` on the cluster:
 
-**`BackupDestination`** — defines a Restic or Rclone repository:
+**`BackupDestination`** — wraps a Velero `BackupStorageLocation`:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `spec.method` | string | `restic` | `restic` or `rclone` |
-| `spec.restic.repositorySecretRef.name` | string | — | Secret with `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`, and cloud credentials |
-| `spec.restic.passwordSecretRef.name` | string | — | Optional separate secret for `RESTIC_PASSWORD` |
-| `spec.restic.pruneIntervalDays` | integer | `14` | Days between `restic forget --prune` runs |
-| `spec.rclone.rcloneConfigSecretRef.name` | string | — | Secret containing `rclone.conf` |
-| `spec.rclone.destinationPath` | string | — | Rclone path (e.g. `s3:mybucket/backups`) |
+| `spec.provider` | string | `aws` | Velero object-store provider (works for any S3-compatible endpoint) |
+| `spec.bucket` | string | — | S3 bucket name (required) |
+| `spec.prefix` | string | — | Optional key prefix inside the bucket |
+| `spec.config` | map<string,string> | — | Provider config (e.g. `region`, `s3ForcePathStyle`, `s3Url`) |
+| `spec.credentialSecretRef.name` | string | — | Secret containing the AWS-style credentials file |
+| `spec.credentialSecretRef.key` | string | — | Key inside the Secret holding the credentials body |
+| `spec.backupSyncPeriod` | string | `1m` | Velero BSL sync cadence (Go duration) |
 
 **`Backup`** — a single backup instance:
 
@@ -358,11 +350,11 @@ is missing rather than leaving a resource stuck in a failed reconcile loop.
 |------------------------|--------------------|------------------|
 | `SurrealDbCluster` with `storage.backend: tikv` | TiDB Operator v2 not installed | `TiDB Operator v2 is not installed. Install tidb-operator v2 before using storage.backend=tikv.` |
 | `SurrealDbCluster` with `tls.issuerRef` set | cert-manager not installed | `cert-manager is not installed. Install cert-manager before using spec.tls.issuerRef.` |
-| `Backup` or `BackupSchedule` | VolSync not installed | `VolSync is not installed. Deploy VolSync to enable backups.` |
+| `Backup` / `BackupSchedule` / `Restore` | Velero not installed | `Velero is not installed. Run 'just velero-install' before creating backup CRs.` |
 | `Backup` | `BackupDestination` not ready | `BackupDestination 'my-dest' is not ready.` |
 | `Backup` with `storage.backend: memory` | — | `Cannot backup memory backend.` |
-| `BackupDestination` (restic) | Repository secret missing | `Secret 'my-repo-secret' not found.` |
-| `BackupDestination` (rclone) | Config secret or destination path missing | `spec.rclone.destinationPath is required.` |
+| `BackupDestination` | Credential secret missing | `Secret 'my-creds' not found in namespace 'default'.` |
+| `BackupDestination` | `spec.bucket` empty | `spec.bucket is required.` |
 
 > **Note:** The webhooks require HTTPS. KubeOps generates a self-signed TLS certificate
 > for the webhook server automatically — no cert-manager installation is needed for the

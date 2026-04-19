@@ -118,7 +118,7 @@ The scanner picks up coverage via:
 Coverage exclusions:
 - `**/*Tests*/**` — test projects themselves
 - `**/obj/**` — generated MSBuild artifacts
-- `**/External/**` — third-party stubs (TiDB, VolSync CRDs)
+- `**/External/**` — third-party CRD stubs (TiDB Operator v2, Velero, cert-manager)
 - `**/samples/**` — demo apps
 
 ---

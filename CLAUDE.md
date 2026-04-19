@@ -153,7 +153,7 @@ just velero-uninstall   # uninstall Velero from the cluster
   | Completed | Complete=True, Synchronizing=False |
   | Failed, PartiallyFailed, FailedValidation | Failed=True |
 - **BSL per BackupDestination**: `BackupDestinationController` owns one `BackupStorageLocation` in the velero namespace per destination CR. The BSL points at the JuiceFS S3 gateway (or any S3-compatible endpoint).
-- **SSA-patch pattern**: same JSON merge / SSA patch approach used for VolSync now applies to Velero Backup, Restore, Schedule, and BSL CRs.
+- **SSA-patch pattern**: JSON merge / SSA patches via `IKubernetes.CustomObjects.PatchNamespacedCustomObjectAsync` are used for every external CRD touched by the operator (Velero Backup, Restore, Schedule, BSL; cert-manager Certificate; TiDB v2 Cluster/PDGroup/TiKVGroup). Required because typed serialization drops fields that aren't in `SourceGenerationContext`.
 
 ### KubernetesClient JSON Serialization
 - KubernetesClient 19.x uses `JsonTypeInfoResolver.Combine(SourceGenerationContext.Default, new DefaultJsonTypeInfoResolver())`
@@ -183,7 +183,7 @@ just velero-uninstall   # uninstall Velero from the cluster
 | csi-driver-host-path | kube-system | Installed (CSI driver required for Velero FSB on k0s) |
 
 ## Architecture
-See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (13 research docs).
+See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/research/` (11 research docs).
 
 ## Research Documents
 | # | Topic |
@@ -191,13 +191,11 @@ See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and `docs/resear
 | 01 | SurrealDB deployment architecture |
 | 02 | TiKV operator architecture (v1) |
 | 03 | KubeOps SDK patterns |
-| 04 | VolSync backup integration (superseded) |
 | 05 | Helm chart analysis |
 | 06 | SurrealDB .NET SDK |
 | 07 | cert-manager integration |
 | 08 | Backup system redesign (3-CRD) |
 | 09 | Code quality (SonarQube) |
 | 10 | TiDB Operator v2 migration |
-| 11 | JuiceFS + VolSync backup (superseded) |
 | 12 | Velero architecture reference |
 | 13 | Velero migration plan (executed) |

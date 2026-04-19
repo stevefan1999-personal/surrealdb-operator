@@ -232,7 +232,7 @@ public class BackupDestinationValidationWebhookTests
 }
 
 // ---------------------------------------------------------------------------
-// BackupValidationWebhook tests  (probes VeleroBackup instead of ReplicationSource)
+// BackupValidationWebhook tests (probes velero.io/Backup CRD)
 // ---------------------------------------------------------------------------
 
 public class BackupValidationWebhookTests
@@ -356,7 +356,7 @@ public class BackupValidationWebhookTests
 }
 
 // ---------------------------------------------------------------------------
-// BackupScheduleValidationWebhook tests  (probes VeleroSchedule instead of ReplicationSource)
+// BackupScheduleValidationWebhook tests (probes velero.io/Schedule CRD)
 // ---------------------------------------------------------------------------
 
 public class BackupScheduleValidationWebhookTests

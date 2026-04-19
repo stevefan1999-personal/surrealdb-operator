@@ -1,29 +1,35 @@
-# BackupDestination: Restic repository backed by AWS S3.
-# Requires: VolSync installed (helm install volsync backube/volsync -n volsync-system --create-namespace).
-# The operator validates the referenced Secret exists and sets status.ready accordingly.
+# BackupDestination: Velero BackupStorageLocation backed by AWS S3.
+# Requires: Velero v1.18+ installed (just velero-install).
+# The operator copies the credential Secret into the velero namespace and
+# provisions a BackupStorageLocation named "{ns}-{name}-bsl".
 #
 # kubectl apply -f samples/deploy/examples/10-backup-destination-s3.yaml
 ---
+# AWS-style credentials file referenced by the BackupDestination.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: restic-s3-config
+  name: aws-velero-creds
   namespace: default
 type: Opaque
 stringData:
-  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-bucket/surrealdb-backups
-  RESTIC_PASSWORD: my-restic-encryption-password
-  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
-  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  cloud: |
+    [default]
+    aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+    aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 ---
 apiVersion: surrealdb.io/v1alpha1
 kind: BackupDestination
 metadata:
-  name: s3-restic
+  name: s3-aws
   namespace: default
 spec:
-  method: restic
-  restic:
-    repositorySecretRef:
-      name: restic-s3-config
-    pruneIntervalDays: 14
+  provider: aws
+  bucket: my-bucket
+  prefix: surrealdb-backups
+  config:
+    region: us-east-1
+  credentialSecretRef:
+    name: aws-velero-creds
+    key: cloud
+  backupSyncPeriod: 1m

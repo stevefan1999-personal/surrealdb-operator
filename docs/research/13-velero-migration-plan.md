@@ -4,9 +4,9 @@
 > Restic/Rclone replication) to Velero (cluster-aware Backup/Restore with CSI snapshots and
 > file-system backup via Kopia).
 >
-> **Status**: Plan (not yet executed). Supersedes [docs/research/04-volsync-backup.md](04-volsync-backup.md)
-> and [docs/research/11-juicefs-volsync-backup.md](11-juicefs-volsync-backup.md) once Phase 4
-> is complete.
+> **Status**: Executed (2026-04). The legacy VolSync research docs (`04-volsync-backup.md`
+> and `11-juicefs-volsync-backup.md`) were removed in the same cleanup. This document is
+> retained as the historical record of how the migration was structured and decided.
 
 ---
 

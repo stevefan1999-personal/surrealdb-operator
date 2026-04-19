@@ -2,14 +2,14 @@
 # - TiKV distributed storage (3 PD + 3 TiKV replicas)
 # - TLS via cert-manager (Let's Encrypt)
 # - Ingress with HTTPS
-# - Automated VolSync backups to S3
+# - Automated Velero backups to S3 (separate BackupDestination + BackupSchedule)
 # - Resource limits
 # - Pod scheduling constraints
 #
 # Prerequisites:
-#   - TiDB Operator installed
+#   - TiDB Operator v2 installed
 #   - cert-manager installed
-#   - VolSync installed
+#   - Velero v1.18+ installed (just velero-install)
 #   - Ingress controller (nginx) installed
 #
 # kubectl apply -f samples/deploy/examples/09-full-production.yaml
@@ -25,13 +25,13 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: surrealdb-prod-restic
+  name: surrealdb-prod-velero-creds
 type: Opaque
 stringData:
-  RESTIC_REPOSITORY: s3:https://s3.amazonaws.com/my-bucket/surrealdb-prod
-  RESTIC_PASSWORD: strong-encryption-password
-  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
-  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  cloud: |
+    [default]
+    aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+    aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -107,19 +107,6 @@ spec:
       - surrealdb.example.com
       - production-surrealdb.default.svc.cluster.local
 
-  backup:
-    enabled: true
-    schedule: "0 */4 * * *"
-    repositorySecretRef:
-      name: surrealdb-prod-restic
-    pruneIntervalDays: 7
-    retain:
-      hourly: 12
-      daily: 7
-      weekly: 4
-      monthly: 6
-      yearly: 2
-
   nodeSelector:
     node-role.kubernetes.io/worker: ""
   tolerations:
@@ -130,3 +117,40 @@ spec:
   podAnnotations:
     prometheus.io/scrape: "true"
     prometheus.io/port: "8000"
+---
+# Backup pipeline: BackupDestination → BackupSchedule with GFS retention.
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupDestination
+metadata:
+  name: prod-s3
+spec:
+  provider: aws
+  bucket: my-bucket
+  prefix: surrealdb-prod
+  config:
+    region: us-east-1
+  credentialSecretRef:
+    name: surrealdb-prod-velero-creds
+    key: cloud
+  backupSyncPeriod: 1m
+---
+apiVersion: surrealdb.io/v1alpha1
+kind: BackupSchedule
+metadata:
+  name: prod-4h
+spec:
+  clusterRef:
+    name: production
+  destinationRef:
+    name: prod-s3
+  schedule: "0 */4 * * *"
+  retain:
+    hourly: 12
+    daily: 7
+    weekly: 4
+    monthly: 6
+    yearly: 2
+  hardRetentionLimit: 100
+  backupTemplate:
+    spec:
+      retentionPolicy: soft

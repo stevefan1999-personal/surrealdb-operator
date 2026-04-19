@@ -1,5 +1,12 @@
 # Backup System Redesign Research
 
+> **Status (2026-04)**: The 3-CRD shape proposed here (`BackupDestination` /
+> `Backup` / `BackupSchedule`) was adopted and remains the production model.
+> The VolSync/Restic implementation details below were superseded by the Velero
+> migration; see [13-velero-migration-plan.md](13-velero-migration-plan.md) for
+> the executed migration and [12-velero-architecture.md](12-velero-architecture.md)
+> for the current backup-engine reference.
+
 ## Motivation
 
 The original backup design embedded `spec.backup` directly in `SurrealDbCluster`. This couples
