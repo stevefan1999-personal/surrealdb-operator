@@ -179,15 +179,17 @@ public class BackupControllerTests
     {
       SetupVeleroBackupPhase(backup.Status.VeleroBackupName, veleroPhase);
     }
-    else if (backup.Status.VeleroBackupName != null)
-    {
-      // Default: return the velero backup as missing (404).
-      _customObjects.GetAsync(
-        "velero.io", "v1", "velero", "backups", backup.Status.VeleroBackupName,
-        Arg.Any<CancellationToken>())
-        .ThrowsAsync(NotFoundException());
-    }
+    // Note: do NOT install a default 404 fallback here — it would clobber any
+    // SetupVeleroBackupPhase the test already configured (NSubstitute "last
+    // setup wins"). Tests that need the velero backup to appear missing should
+    // call SetupVeleroBackupNotFound explicitly.
   }
+
+  private void SetupVeleroBackupNotFound(string veleroBackupName) =>
+    _customObjects.GetAsync(
+      "velero.io", "v1", "velero", "backups", veleroBackupName,
+      Arg.Any<CancellationToken>())
+      .ThrowsAsync(NotFoundException());
 
   private void SetupVeleroBackupPhase(string veleroBackupName, string phase,
     string? failureReason = null, int? warnings = null, int? errors = null,
@@ -321,8 +323,12 @@ public class BackupControllerTests
   }
 
   [Test]
-  public async Task ReconcileAsync_Waiting_ScalesDeploymentToZero_WhenRocksDbBackend()
+  public async Task ReconcileAsync_Waiting_DoesNotScaleDeployment_WhenRocksDbBackend()
   {
+    // Velero FSB (Kopia) requires the source pod to be RUNNING with the PVC
+    // mounted; scaling to 0 unmounts the volume and skips PodVolumeBackup.
+    // The previous quiesce-then-snapshot behaviour was deliberately removed
+    // when the operator migrated from VolSync to Velero.
     var backup = MakeBackup(clusterName: "my-cluster");
     var cluster = MakeCluster(name: "my-cluster", backend: StorageBackend.RocksDb);
     var destination = MakeReadyDestination();
@@ -330,7 +336,7 @@ public class BackupControllerTests
 
     await ReconcileAsync(backup);
 
-    await _client.Received().UpdateAsync(
+    await _client.DidNotReceive().UpdateAsync(
       Arg.Is<V1Deployment>(d => d.Spec.Replicas == 0),
       Arg.Any<CancellationToken>());
   }

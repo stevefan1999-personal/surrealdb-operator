@@ -163,7 +163,7 @@ public class BackupScheduleControllerTests
     var veleroScheduleName = $"{ns}-{schedule.Metadata.Name}-sch";
     _customObjects.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      cancellationToken: Arg.Any<CancellationToken>())
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     // Velero Schedule status read.
@@ -233,7 +233,7 @@ public class BackupScheduleControllerTests
     await _customObjects.Received().PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules",
       Arg.Is<string>(n => n == "default-nightly-sch"),
-      cancellationToken: Arg.Any<CancellationToken>());
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>());
   }
 
   [Test]
@@ -246,7 +246,7 @@ public class BackupScheduleControllerTests
     var veleroScheduleName = "default-nightly-sch";
     _customObjects.When(c => c.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      cancellationToken: Arg.Any<CancellationToken>()))
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -269,7 +269,7 @@ public class BackupScheduleControllerTests
     var veleroScheduleName = "default-nightly-sch";
     _customObjects.When(c => c.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      cancellationToken: Arg.Any<CancellationToken>()))
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -325,7 +325,7 @@ public class BackupScheduleControllerTests
 
     _customObjects.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "schedules", veleroScheduleName,
-      cancellationToken: Arg.Any<CancellationToken>())
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
     _customObjects.GetAsync(
       "velero.io", "v1", "velero", "schedules", veleroScheduleName,
@@ -388,6 +388,10 @@ public class BackupScheduleControllerTests
       Status = new VeleroBackup.VeleroBackupStatus { Phase = VeleroBackup.Phases.InProgress },
     };
 
+    SetupCommonMocks(schedule);
+
+    // Override SetupCommonMocks' empty default with this test's velero backup.
+    // (NSubstitute "last setup wins" — these MUST come after SetupCommonMocks.)
     _client.ListAsync<VeleroBackup>(
       "velero",
       Arg.Is<string?>(s => s != null && s.Contains(veleroScheduleName)),
@@ -396,8 +400,6 @@ public class BackupScheduleControllerTests
     _client.ListAsync<Backup>(
       Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(new List<Backup>());
-
-    SetupCommonMocks(schedule);
 
     Backup? createdBackup = null;
     _client.When(c => c.CreateAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>()))

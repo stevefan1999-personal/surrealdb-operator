@@ -94,7 +94,7 @@ public class BackupDestinationControllerTests
     // BSL patch via SSA succeeds.
     _customObjects.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      cancellationToken: Arg.Any<CancellationToken>())
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>())
       .Returns(_ => RawObjectAsync());
 
     // BSL status read returns bslPhase.
@@ -228,7 +228,7 @@ public class BackupDestinationControllerTests
     var expectedBslName = BackupDestinationController.GetBslName("default", "test-dest");
     await _customObjects.Received().PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", expectedBslName,
-      cancellationToken: Arg.Any<CancellationToken>());
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>());
   }
 
   [Test]
@@ -241,7 +241,7 @@ public class BackupDestinationControllerTests
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
     _customObjects.When(c => c.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      cancellationToken: Arg.Any<CancellationToken>()))
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;
@@ -270,7 +270,7 @@ public class BackupDestinationControllerTests
     var bslName = BackupDestinationController.GetBslName("default", "test-dest");
     _customObjects.When(c => c.PatchAsync(
       Arg.Any<V1Patch>(), "velero.io", "v1", "velero", "backupstoragelocations", bslName,
-      cancellationToken: Arg.Any<CancellationToken>()))
+      fieldManager: Arg.Any<string?>(), force: Arg.Any<bool?>(), cancellationToken: Arg.Any<CancellationToken>()))
       .Do(c =>
       {
         var patch = c.Args()[0] as k8s.Models.V1Patch;

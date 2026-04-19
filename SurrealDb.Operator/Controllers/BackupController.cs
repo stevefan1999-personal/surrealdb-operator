@@ -449,20 +449,20 @@ public class BackupController(
       if (!doc.RootElement.TryGetProperty("status", out var statusEl))
         return (null, null);
 
-      var phase = statusEl.TryGetProperty("phase", out var phaseEl) ? phaseEl.GetString() : null;
+      var phase = statusEl.TryGetProperty("phase", out var phaseEl) && phaseEl.ValueKind != JsonValueKind.Null ? phaseEl.GetString() : null;
       var snapshot = new VeleroBackupStatusSnapshot
       {
         Phase = phase,
-        FailureReason = statusEl.TryGetProperty("failureReason", out var fr) ? fr.GetString() : null,
-        Warnings = statusEl.TryGetProperty("warnings", out var w) ? w.GetInt32() : null,
-        Errors = statusEl.TryGetProperty("errors", out var e) ? e.GetInt32() : null,
-        CompletionTimestamp = statusEl.TryGetProperty("completionTimestamp", out var ts)
+        FailureReason = statusEl.TryGetProperty("failureReason", out var fr) && fr.ValueKind != JsonValueKind.Null ? fr.GetString() : null,
+        Warnings = statusEl.TryGetProperty("warnings", out var w) && w.ValueKind != JsonValueKind.Null ? w.GetInt32() : null,
+        Errors = statusEl.TryGetProperty("errors", out var e) && e.ValueKind != JsonValueKind.Null ? e.GetInt32() : null,
+        CompletionTimestamp = statusEl.TryGetProperty("completionTimestamp", out var ts) && ts.ValueKind != JsonValueKind.Null
           ? ts.GetDateTime()
           : null,
-        ItemsBackedUp = statusEl.TryGetProperty("progress", out var prog) &&
-                        prog.TryGetProperty("itemsBackedUp", out var ib) ? ib.GetInt32() : null,
-        TotalItems = statusEl.TryGetProperty("progress", out var prog2) &&
-                     prog2.TryGetProperty("totalItems", out var ti) ? ti.GetInt32() : null,
+        ItemsBackedUp = statusEl.TryGetProperty("progress", out var prog) && prog.ValueKind == JsonValueKind.Object &&
+                        prog.TryGetProperty("itemsBackedUp", out var ib) && ib.ValueKind != JsonValueKind.Null ? ib.GetInt32() : null,
+        TotalItems = statusEl.TryGetProperty("progress", out var prog2) && prog2.ValueKind == JsonValueKind.Object &&
+                     prog2.TryGetProperty("totalItems", out var ti) && ti.ValueKind != JsonValueKind.Null ? ti.GetInt32() : null,
       };
       return (phase, snapshot);
     }

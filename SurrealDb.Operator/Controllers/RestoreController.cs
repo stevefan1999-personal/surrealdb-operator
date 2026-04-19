@@ -220,14 +220,14 @@ public class RestoreController(
       if (!doc.RootElement.TryGetProperty("status", out var statusEl))
         return (null, null);
 
-      var phase = statusEl.TryGetProperty("phase", out var phaseEl) ? phaseEl.GetString() : null;
+      var phase = statusEl.TryGetProperty("phase", out var phaseEl) && phaseEl.ValueKind != JsonValueKind.Null ? phaseEl.GetString() : null;
       var snapshot = new VeleroRestoreStatusSnapshot
       {
         Phase = phase,
-        FailureReason = statusEl.TryGetProperty("failureReason", out var fr) ? fr.GetString() : null,
-        Warnings = statusEl.TryGetProperty("warnings", out var w) ? w.GetInt32() : null,
-        Errors = statusEl.TryGetProperty("errors", out var e) ? e.GetInt32() : null,
-        CompletionTimestamp = statusEl.TryGetProperty("completionTimestamp", out var ts) ? ts.GetDateTime() : null,
+        FailureReason = statusEl.TryGetProperty("failureReason", out var fr) && fr.ValueKind != JsonValueKind.Null ? fr.GetString() : null,
+        Warnings = statusEl.TryGetProperty("warnings", out var w) && w.ValueKind != JsonValueKind.Null ? w.GetInt32() : null,
+        Errors = statusEl.TryGetProperty("errors", out var e) && e.ValueKind != JsonValueKind.Null ? e.GetInt32() : null,
+        CompletionTimestamp = statusEl.TryGetProperty("completionTimestamp", out var ts) && ts.ValueKind != JsonValueKind.Null ? ts.GetDateTime() : null,
       };
       return (phase, snapshot);
     }
