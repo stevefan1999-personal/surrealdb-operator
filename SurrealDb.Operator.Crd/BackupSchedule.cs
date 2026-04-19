@@ -1,8 +1,7 @@
+using System.Text.Json.Serialization;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
-using Newtonsoft.Json;
-using System.Text.Json.Serialization;
 
 namespace SurrealDb.Operator.Crd;
 
@@ -87,23 +86,19 @@ public partial class BackupSchedule : CustomKubernetesEntity<BackupSchedule.Back
 
     /// <summary>Name of the owned Velero Schedule CR in the velero namespace.</summary>
     [JsonPropertyName("veleroScheduleName")]
-    [JsonProperty("veleroScheduleName")]
     public string? VeleroScheduleName { get; set; }
 
     /// <summary>Name of the most recent Velero Backup spawned by the owned Schedule.</summary>
     [JsonPropertyName("lastVeleroBackupName")]
-    [JsonProperty("lastVeleroBackupName")]
     public string? LastVeleroBackupName { get; set; }
 
     /// <summary>Generation of this spec that was last applied to the Velero Schedule.
     /// Used to detect drift and trigger a Schedule update.</summary>
     [JsonPropertyName("observedScheduleVersion")]
-    [JsonProperty("observedScheduleVersion")]
     public long? ObservedScheduleVersion { get; set; }
 
     /// <summary>Standard Kubernetes status conditions.</summary>
     [JsonPropertyName("conditions")]
-    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 }

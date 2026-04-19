@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using Newtonsoft.Json;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
@@ -61,33 +60,27 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
     /// <summary>Name of the owned Velero Backup CR (velero namespace).
     /// Same value as snapshotId; explicit field for clarity.</summary>
     [JsonPropertyName("veleroBackupName")]
-    [JsonProperty("veleroBackupName")]
     public string? VeleroBackupName { get; set; }
 
     /// <summary>Pass-through of Velero Backup phase:
     /// New, InProgress, Completed, Failed, PartiallyFailed, Deleting.</summary>
     [JsonPropertyName("veleroPhase")]
-    [JsonProperty("veleroPhase")]
     public string? VeleroPhase { get; set; }
 
     /// <summary>Total non-fatal warnings surfaced from Velero Backup status.</summary>
     [JsonPropertyName("warnings")]
-    [JsonProperty("warnings")]
     public int? Warnings { get; set; }
 
     /// <summary>Total fatal errors surfaced from Velero Backup status.</summary>
     [JsonPropertyName("errors")]
-    [JsonProperty("errors")]
     public int? Errors { get; set; }
 
     /// <summary>Number of items backed up so far (from Velero progress).</summary>
     [JsonPropertyName("itemsBackedUp")]
-    [JsonProperty("itemsBackedUp")]
     public int? ItemsBackedUp { get; set; }
 
     /// <summary>Total items to back up (from Velero progress).</summary>
     [JsonPropertyName("totalItems")]
-    [JsonProperty("totalItems")]
     public int? TotalItems { get; set; }
 
     /// <summary>
@@ -95,7 +88,6 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
     /// Expected condition types are defined in <see cref="ConditionType"/>.
     /// </summary>
     [JsonPropertyName("conditions")]
-    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 

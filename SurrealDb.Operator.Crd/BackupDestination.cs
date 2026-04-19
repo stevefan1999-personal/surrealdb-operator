@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using Newtonsoft.Json;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
@@ -57,17 +56,14 @@ public partial class BackupDestination : CustomKubernetesEntity<BackupDestinatio
 
     /// <summary>Name of the owned Velero BackupStorageLocation in the velero namespace.</summary>
     [JsonPropertyName("bslName")]
-    [JsonProperty("bslName")]
     public string? BslName { get; set; }
 
     /// <summary>Pass-through of the Velero BSL phase: Available or Unavailable.</summary>
     [JsonPropertyName("phase")]
-    [JsonProperty("phase")]
     public string? Phase { get; set; }
 
     /// <summary>Standard Kubernetes status conditions.</summary>
     [JsonPropertyName("conditions")]
-    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 }

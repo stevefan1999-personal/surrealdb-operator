@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using Newtonsoft.Json;
 using k8s.Models;
 using KubeOps.Abstractions.Entities;
 using KubeOps.Abstractions.Entities.Attributes;
@@ -40,37 +39,30 @@ public partial class Restore : CustomKubernetesEntity<Restore.RestoreSpec, Resto
     /// <summary>Pass-through of Velero Restore phase: New, InProgress,
     /// WaitingForPluginOperations, Completed, PartiallyFailed, Failed.</summary>
     [JsonPropertyName("veleroPhase")]
-    [JsonProperty("veleroPhase")]
     public string? VeleroPhase { get; set; }
 
     /// <summary>Name of the owned Velero Restore CR in the velero namespace.</summary>
     [JsonPropertyName("veleroRestoreName")]
-    [JsonProperty("veleroRestoreName")]
     public string? VeleroRestoreName { get; set; }
 
     /// <summary>When the restore operation started (ISO 8601).</summary>
     [JsonPropertyName("startedAt")]
-    [JsonProperty("startedAt")]
     public DateTime? StartedAt { get; set; }
 
     /// <summary>When the restore operation completed (ISO 8601).</summary>
     [JsonPropertyName("completedAt")]
-    [JsonProperty("completedAt")]
     public DateTime? CompletedAt { get; set; }
 
     /// <summary>Total non-fatal warnings surfaced from Velero Restore status.</summary>
     [JsonPropertyName("warnings")]
-    [JsonProperty("warnings")]
     public int? Warnings { get; set; }
 
     /// <summary>Total fatal errors surfaced from Velero Restore status.</summary>
     [JsonPropertyName("errors")]
-    [JsonProperty("errors")]
     public int? Errors { get; set; }
 
     /// <summary>Human-readable message describing the current state or last error.</summary>
     [JsonPropertyName("message")]
-    [JsonProperty("message")]
     public string? Message { get; set; }
 
     /// <summary>
@@ -78,7 +70,6 @@ public partial class Restore : CustomKubernetesEntity<Restore.RestoreSpec, Resto
     /// Expected condition types are defined in <see cref="ConditionType"/>.
     /// </summary>
     [JsonPropertyName("conditions")]
-    [JsonProperty("conditions")]
     public List<V1Condition>? Conditions { get; set; }
   }
 
