@@ -26,6 +26,45 @@ test: test-unit test-operator
 run:
     dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 
+# Install Velero v1.18 on the active cluster pointing at JuiceFS S3 gateway.
+# Requires the JuiceFS gateway to already be running (juicefs-s3-gateway.juicefs:9000,
+# bucket "myjfs", admin/12345678). Patches node-agent DaemonSet for k0s kubelet path.
+velero-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v velero >/dev/null 2>&1; then
+      echo "Velero CLI not found. Installing v1.18.0 → ~/.local/bin"
+      mkdir -p "$HOME/.local/bin"
+      curl -sLo /tmp/velero.tar.gz "https://github.com/vmware-tanzu/velero/releases/download/v1.18.0/velero-v1.18.0-linux-amd64.tar.gz"
+      tar xzf /tmp/velero.tar.gz -C /tmp
+      cp /tmp/velero-v1.18.0-linux-amd64/velero "$HOME/.local/bin/"
+      chmod +x "$HOME/.local/bin/velero"
+    fi
+    cat > /tmp/credentials-velero <<EOF
+    [default]
+    aws_access_key_id = admin
+    aws_secret_access_key = 12345678
+    EOF
+    velero install \
+      --provider aws \
+      --plugins velero/velero-plugin-for-aws:v1.14.0 \
+      --bucket myjfs --prefix velero \
+      --secret-file /tmp/credentials-velero \
+      --use-volume-snapshots=false \
+      --backup-location-config region=minio,s3ForcePathStyle=true,s3Url=http://juicefs-s3-gateway.juicefs:9000 \
+      --use-node-agent --uploader-type=kopia --wait
+    # k0s kubelet root differs from default — patch host paths on node-agent
+    kubectl -n velero patch ds node-agent --type=json -p='[
+      {"op":"replace","path":"/spec/template/spec/volumes/0/hostPath/path","value":"/var/lib/k0s/kubelet/pods"},
+      {"op":"replace","path":"/spec/template/spec/volumes/1/hostPath/path","value":"/var/lib/k0s/kubelet/plugins"}
+    ]'
+    kubectl -n velero rollout status ds/node-agent --timeout=60s
+    velero backup-location get
+
+# Uninstall Velero (CRDs + namespace + ClusterRoleBinding)
+velero-uninstall:
+    velero uninstall --force
+
 # Generate CRD YAML via KubeOps CLI; keeps only our CRDs, discards external stubs
 gen-crds:
     dotnet tool restore
