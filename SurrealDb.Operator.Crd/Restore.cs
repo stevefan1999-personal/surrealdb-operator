@@ -37,11 +37,11 @@ public partial class Restore : CustomKubernetesEntity<Restore.RestoreSpec, Resto
 
   public class RestoreStatus
   {
-    /// <summary>Current phase of the restore operation (mirrors Velero Restore phase):
-    /// New, InProgress, Completed, PartiallyFailed, Failed.</summary>
-    [JsonPropertyName("phase")]
-    [JsonProperty("phase")]
-    public string? Phase { get; set; }
+    /// <summary>Pass-through of Velero Restore phase: New, InProgress,
+    /// WaitingForPluginOperations, Completed, PartiallyFailed, Failed.</summary>
+    [JsonPropertyName("veleroPhase")]
+    [JsonProperty("veleroPhase")]
+    public string? VeleroPhase { get; set; }
 
     /// <summary>Name of the owned Velero Restore CR in the velero namespace.</summary>
     [JsonPropertyName("veleroRestoreName")]
