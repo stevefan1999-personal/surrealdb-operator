@@ -459,6 +459,7 @@ from "CRD not installed".
 | `BackupValidationWebhook` | Create | Velero `Backup` CRD present; `BackupDestination` exists and `.status.ready`; cluster exists; backend ≠ Memory |
 | `BackupScheduleValidationWebhook` | Create | Velero CRD present; `BackupDestination` exists and ready; cluster exists |
 | `BackupDestinationValidationWebhook` | Create, Update | `credentialSecretRef` secret exists; `bucket` non-empty; `config.s3Url` non-empty |
+| `RestoreValidationWebhook` | Create | Source `Backup` CR exists and has `Complete=True` condition |
 
 ### Host Registration
 
