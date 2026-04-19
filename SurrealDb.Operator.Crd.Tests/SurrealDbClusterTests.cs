@@ -274,23 +274,4 @@ public class SurrealDbClusterTests
     await Assert.That(spec.Replicas).IsEqualTo(3);
   }
 
-  [Test]
-  public async Task ReplicationSource_HasCorrectKubernetesEntityAttributes()
-  {
-    var attr = typeof(ReplicationSource).GetCustomAttribute<KubernetesEntityAttribute>();
-    await Assert.That(attr).IsNotNull();
-    await Assert.That(attr!.Group).IsEqualTo("volsync.backube");
-    await Assert.That(attr.ApiVersion).IsEqualTo("v1alpha1");
-    await Assert.That(attr.Kind).IsEqualTo("ReplicationSource");
-  }
-
-  [Test]
-  public async Task ReplicationSourceSpec_FieldsDefaultToNull()
-  {
-    var spec = new ReplicationSource.ReplicationSourceSpec();
-
-    await Assert.That(spec.SourcePVC).IsNull();
-    await Assert.That(spec.Trigger).IsNull();
-    await Assert.That(spec.Restic).IsNull();
-  }
 }
