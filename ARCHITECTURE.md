@@ -2,54 +2,62 @@
 
 ## Overview
 
-The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://github.com/dotnet/dotnet-operator-sdk) (.NET) that manages the full lifecycle of SurrealDB clusters on Kubernetes. It coordinates SurrealDB deployment, TiKV storage backend provisioning, scaling, and automated backups via VolSync.
+The SurrealDB Operator is a Kubernetes operator built with [KubeOps](https://github.com/dotnet/dotnet-operator-sdk) (.NET) that manages the full lifecycle of SurrealDB clusters on Kubernetes. It coordinates SurrealDB deployment, TiKV storage backend provisioning, scaling, automated backups via Velero, and point-in-time restores.
 
 ## Component Diagram
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                      Kubernetes Cluster                       │
-│                                                              │
-│  ┌──────────────────────────────────┐                        │
-│  │       SurrealDB Operator         │                        │
-│  │  ┌─────────────────────────────┐ │  ┌──────────────────┐ │
-│  │  │ SurrealDbClusterController  │─┼──► TiDB Operator v2 │ │
-│  │  │  • TikvReconciler (static)  │ │  │ Cluster/PDGroup/  │ │
-│  │  │                             │ │  │ TiKVGroup CRs    │ │
-│  │  │  • TlsReconciler (static)   │ │  └──────────────────┘ │
-│  │  └─────────────────────────────┘ │                        │
-│  │  ┌─────────────────────────────┐ │  ┌──────────────────┐ │
-│  │  │ BackupDestinationController │ │  │ VolSync (ext)    │ │
-│  │  │ BackupController            │─┼──► ReplicationSource│ │
-│  │  │ BackupScheduleController    │ │  └──────────────────┘ │
-│  │  └─────────────────────────────┘ │                        │
-│  │  ┌─────────────────────────────┐ │                        │
-│  │  │  Admission Webhooks (HTTPS) │◄├── Kubernetes API server│
-│  │  │  SurrealDbClusterValidation │ │   (ValidatingWebhook)  │
-│  │  │  BackupValidation           │ │                        │
-│  │  │  BackupScheduleValidation   │ │                        │
-│  │  │  BackupDestinationValidation│ │                        │
-│  │  └─────────────────────────────┘ │                        │
-│  └──────────────────────────────────┘                        │
-│                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐   │
-│  │ SurrealDB    │  │ SurrealDB    │  │ BackupDestination │   │
-│  │ Pod (n=1..N) │  │ Pod          │  │ Backup CRs       │   │
-│  └──────┬───────┘  └──────┬───────┘  │ BackupSchedule   │   │
-│         └──────────────────┤         └──────────────────┘   │
-│                     tikv://pd:2379                           │
-│  ┌──────────────┐  ┌──────┴───────┐  ┌──────────────┐       │
-│  │ PD           │  │ TiKV         │  │ TiKV         │       │
-│  │ StatefulSet  │  │ StatefulSet  │  │ StatefulSet  │       │
-│  │ (n=1..N)     │  │ (n=1..N)     │  │              │       │
-│  └──────────────┘  └──────────────┘  └──────────────┘       │
-└──────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│                        Kubernetes Cluster                             │
+│                                                                      │
+│  ┌──────────────────────────────────┐                                │
+│  │       SurrealDB Operator         │                                │
+│  │  ┌─────────────────────────────┐ │  ┌──────────────────────────┐ │
+│  │  │ SurrealDbClusterController  │─┼──► TiDB Operator v2         │ │
+│  │  │  • TikvReconciler (static)  │ │  │ Cluster/PDGroup/TiKVGroup│ │
+│  │  │  • TlsReconciler (static)   │ │  └──────────────────────────┘ │
+│  │  └─────────────────────────────┘ │                                │
+│  │  ┌─────────────────────────────┐ │  ┌──────────────────────────┐ │
+│  │  │ BackupDestinationController │─┼──► velero ns:               │ │
+│  │  │ BackupController            │ │  │  BackupStorageLocation   │ │
+│  │  │ BackupScheduleController    │─┼──►  Backup / Schedule CRs   │ │
+│  │  │ RestoreController           │─┼──►  Restore CRs             │ │
+│  │  └─────────────────────────────┘ │  └──────────────────────────┘ │
+│  │  ┌─────────────────────────────┐ │                                │
+│  │  │  Admission Webhooks (HTTPS) │◄├── Kubernetes API server        │
+│  │  │  SurrealDbClusterValidation │ │   (ValidatingWebhook)          │
+│  │  │  BackupValidation           │ │                                │
+│  │  │  BackupScheduleValidation   │ │                                │
+│  │  │  BackupDestinationValidation│ │                                │
+│  │  └─────────────────────────────┘ │                                │
+│  └──────────────────────────────────┘                                │
+│                                                                      │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────────┐   │
+│  │ SurrealDB    │  │ SurrealDB    │  │ BackupDestination         │   │
+│  │ Pod (n=1..N) │  │ Pod          │  │ Backup / BackupSchedule  │   │
+│  └──────┬───────┘  └──────┬───────┘  │ Restore CRs              │   │
+│         └──────────────────┤         └──────────────────────────┘   │
+│                     tikv://pd:2379                                   │
+│  ┌──────────────┐  ┌──────┴───────┐  ┌──────────────┐               │
+│  │ PD           │  │ TiKV         │  │ TiKV         │               │
+│  │ StatefulSet  │  │ StatefulSet  │  │ StatefulSet  │               │
+│  │ (n=1..N)     │  │ (n=1..N)     │  │              │               │
+│  └──────────────┘  └──────────────┘  └──────────────┘               │
+│                                                                      │
+│  ┌──────────────────────────────────────────────────────────────┐   │
+│  │ velero namespace                                              │   │
+│  │  velero Deployment + node-agent DaemonSet (Kopia FSB)        │   │
+│  │  BackupStorageLocation → JuiceFS S3 (juicefs-s3-gateway:9000)│   │
+│  └──────────────────────────────────────────────────────────────┘   │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
 > **Note:** `SurrealDbClusterController` is the primary controller. `TikvReconciler` and
-> `TlsReconciler` are static helpers it calls inline. The three backup controllers
-> (`BackupDestinationController`, `BackupController`, `BackupScheduleController`) are
-> independent KubeOps controller registrations with their own reconcile loops.
+> `TlsReconciler` are static helpers it calls inline. The four backup/restore controllers
+> (`BackupDestinationController`, `BackupController`, `BackupScheduleController`,
+> `RestoreController`) are independent KubeOps controller registrations with their own
+> reconcile loops. All Velero CRs are created in the `velero` namespace; cross-namespace
+> ownership is tracked via labels rather than owner references.
 > The four admission webhooks intercept resource creation/update before it reaches
 > the controllers, failing fast when required dependencies are absent.
 
@@ -62,9 +70,9 @@ the `kubectl apply` to fail with a human-readable message.
 | Webhook | Resources | What triggers a deny |
 |---------|-----------|----------------------|
 | `SurrealDbClusterValidationWebhook` | Create, Update | `storage.backend: tikv` without TiDB Operator v2 installed; `tls.issuerRef` set without cert-manager installed |
-| `BackupValidationWebhook` | Create | VolSync not installed; named `BackupDestination` missing or `status.ready=false`; cluster missing; `storage.backend: memory` |
+| `BackupValidationWebhook` | Create | Velero not installed; named `BackupDestination` missing or `status.ready=false`; cluster missing; `storage.backend: memory` |
 | `BackupScheduleValidationWebhook` | Create | Same checks as Backup (except memory-backend restriction) |
-| `BackupDestinationValidationWebhook` | Create, Update | Restic: `repositorySecretRef` Secret not found in namespace; optional `passwordSecretRef` Secret not found; Rclone: `rcloneConfigSecretRef` Secret not found; `destinationPath` empty |
+| `BackupDestinationValidationWebhook` | Create, Update | `credentialSecretRef` Secret not found in namespace; `bucket` or `endpoint` empty |
 
 ### User-facing error examples
 
@@ -73,9 +81,9 @@ the `kubectl apply` to fail with a human-readable message.
 Error from server: admission webhook "surrealdbcluster.surrealdb.io" denied the request:
   TiDB Operator v2 is not installed. Install tidb-operator v2 before using storage.backend=tikv.
 
-# Trying to create a Backup when VolSync is absent:
+# Trying to create a Backup when Velero is absent:
 Error from server: admission webhook "backup.surrealdb.io" denied the request:
-  VolSync is not installed. Deploy VolSync to enable backups.
+  Velero is not installed. Deploy Velero to enable backups.
 
 # Trying to create a BackupDestination with a missing secret:
 Error from server: admission webhook "backupdestination.surrealdb.io" denied the request:
