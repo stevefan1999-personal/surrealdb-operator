@@ -75,6 +75,7 @@ gen-crds:
     cp deploy/crds/generated/backupdestinations_surrealdb_io.yaml deploy/crds/backup-destination-crd.yaml
     cp deploy/crds/generated/backups_surrealdb_io.yaml deploy/crds/backup-crd.yaml
     cp deploy/crds/generated/backupschedules_surrealdb_io.yaml deploy/crds/backup-schedule-crd.yaml
+    cp deploy/crds/generated/restores_surrealdb_io.yaml deploy/crds/restore-crd.yaml
     rm -rf deploy/crds/generated/
 
 # Publish operator container image for a single arch (amd64)
