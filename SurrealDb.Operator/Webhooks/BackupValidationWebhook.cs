@@ -20,10 +20,10 @@ public class BackupValidationWebhook(
   {
     var ns = entity.Metadata.NamespaceProperty;
 
-    if (!await IsCrdInstalledAsync<ReplicationSource>(ns, ct))
+    if (!await IsCrdInstalledAsync<VeleroBackup>("velero", ct))
     {
-      logger.LogWarning("Backup {Name}: denied — VolSync not installed", entity.Metadata.Name);
-      return Fail("VolSync is not installed. Deploy VolSync to enable backups.");
+      logger.LogWarning("Backup {Name}: denied — Velero not installed", entity.Metadata.Name);
+      return Fail("Velero is not installed. Deploy Velero (velero.io CRDs) to enable backups.");
     }
 
     var destination = await client.GetAsync<BackupDestination>(
@@ -70,11 +70,11 @@ public class BackupScheduleValidationWebhook(
   {
     var ns = entity.Metadata.NamespaceProperty;
 
-    if (!await IsCrdInstalledAsync<ReplicationSource>(ns, ct))
+    if (!await IsCrdInstalledAsync<VeleroSchedule>("velero", ct))
     {
-      logger.LogWarning("BackupSchedule {Name}: denied — VolSync not installed",
+      logger.LogWarning("BackupSchedule {Name}: denied — Velero not installed",
         entity.Metadata.Name);
-      return Fail("VolSync is not installed. Deploy VolSync to enable backups.");
+      return Fail("Velero is not installed. Deploy Velero (velero.io CRDs) to enable backup schedules.");
     }
 
     var destination = await client.GetAsync<BackupDestination>(
