@@ -11,9 +11,6 @@ builder.Services
   .AddKubernetesOperator()
   .RegisterComponents();
 
-builder.Services.AddSingleton<ICustomObjectsOperations>(sp =>
-  sp.GetRequiredService<IKubernetes>().CustomObjects);
-
 builder.Services.AddControllers();
 
 var app = builder.Build();

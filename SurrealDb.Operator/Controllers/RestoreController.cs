@@ -19,10 +19,12 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(VeleroRestore), Verbs = RbacVerb.All)]
 public class RestoreController(
   IKubernetesClient client,
-  ICustomObjectsOperations customObjects,
+  IKubernetes kubernetes,
   ILogger<RestoreController> logger
 ) : IEntityController<Restore>
 {
+  private ICustomObjectsOperations customObjects => kubernetes.CustomObjects;
+
   private const string VeleroNamespace = "velero";
 
   private static readonly TimeSpan ShortRequeue = TimeSpan.FromSeconds(30);

@@ -20,10 +20,12 @@ namespace SurrealDb.Operator.Controllers;
 [EntityRbac(typeof(BackupStorageLocation), Verbs = RbacVerb.All)]
 public class BackupDestinationController(
   IKubernetesClient client,
-  ICustomObjectsOperations customObjects,
+  IKubernetes kubernetes,
   ILogger<BackupDestinationController> logger
 ) : IEntityController<BackupDestination>
 {
+  private ICustomObjectsOperations customObjects => kubernetes.CustomObjects;
+
   private const string VeleroNamespace = "velero";
   private const string FinalizerName = "surrealdb.io/destination-finalizer";
 

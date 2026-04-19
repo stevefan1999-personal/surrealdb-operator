@@ -16,14 +16,16 @@ namespace SurrealDb.Operator.Tests;
 public class BackupScheduleControllerTests
 {
   private readonly IKubernetesClient _client = Substitute.For<IKubernetesClient>();
+  private readonly IKubernetes _kubernetes = Substitute.For<IKubernetes>();
   private readonly ICustomObjectsOperations _customObjects = Substitute.For<ICustomObjectsOperations>();
   private readonly BackupScheduleController _controller;
 
   public BackupScheduleControllerTests()
   {
+    _kubernetes.CustomObjects.Returns(_customObjects);
     _controller = new BackupScheduleController(
       _client,
-      _customObjects,
+      _kubernetes,
       NullLogger<BackupScheduleController>.Instance);
   }
 
