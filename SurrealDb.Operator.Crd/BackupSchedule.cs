@@ -85,6 +85,22 @@ public partial class BackupSchedule : CustomKubernetesEntity<BackupSchedule.Back
     /// <summary>Count of Backup CRs in Expired phase for this schedule.</summary>
     public int ExpiredBackups { get; set; }
 
+    /// <summary>Name of the owned Velero Schedule CR in the velero namespace.</summary>
+    [JsonPropertyName("veleroScheduleName")]
+    [JsonProperty("veleroScheduleName")]
+    public string? VeleroScheduleName { get; set; }
+
+    /// <summary>Name of the most recent Velero Backup spawned by the owned Schedule.</summary>
+    [JsonPropertyName("lastVeleroBackupName")]
+    [JsonProperty("lastVeleroBackupName")]
+    public string? LastVeleroBackupName { get; set; }
+
+    /// <summary>Generation of this spec that was last applied to the Velero Schedule.
+    /// Used to detect drift and trigger a Schedule update.</summary>
+    [JsonPropertyName("observedScheduleVersion")]
+    [JsonProperty("observedScheduleVersion")]
+    public long? ObservedScheduleVersion { get; set; }
+
     /// <summary>Standard Kubernetes status conditions.</summary>
     [JsonPropertyName("conditions")]
     [JsonProperty("conditions")]

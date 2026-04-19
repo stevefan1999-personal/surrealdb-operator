@@ -49,13 +49,46 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
     [JsonPropertyName("sizeBytes")]
     public long? SizeBytes { get; set; }
 
-    /// <summary>Restic snapshot ID or rclone path suffix identifying this backup in the repository.</summary>
+    /// <summary>Name of the Velero Backup CR in the velero namespace that this
+    /// surrealdb.io/Backup maps to (e.g. "clusterX-bak-1-abc12345").</summary>
     [JsonPropertyName("snapshotId")]
     public string? SnapshotId { get; set; }
 
     /// <summary>Human-readable message describing the current phase or last error.</summary>
     [JsonPropertyName("message")]
     public string? Message { get; set; }
+
+    /// <summary>Name of the owned Velero Backup CR (velero namespace).
+    /// Same value as snapshotId; explicit field for clarity.</summary>
+    [JsonPropertyName("veleroBackupName")]
+    [JsonProperty("veleroBackupName")]
+    public string? VeleroBackupName { get; set; }
+
+    /// <summary>Pass-through of Velero Backup phase:
+    /// New, InProgress, Completed, Failed, PartiallyFailed, Deleting.</summary>
+    [JsonPropertyName("veleroPhase")]
+    [JsonProperty("veleroPhase")]
+    public string? VeleroPhase { get; set; }
+
+    /// <summary>Total non-fatal warnings surfaced from Velero Backup status.</summary>
+    [JsonPropertyName("warnings")]
+    [JsonProperty("warnings")]
+    public int? Warnings { get; set; }
+
+    /// <summary>Total fatal errors surfaced from Velero Backup status.</summary>
+    [JsonPropertyName("errors")]
+    [JsonProperty("errors")]
+    public int? Errors { get; set; }
+
+    /// <summary>Number of items backed up so far (from Velero progress).</summary>
+    [JsonPropertyName("itemsBackedUp")]
+    [JsonProperty("itemsBackedUp")]
+    public int? ItemsBackedUp { get; set; }
+
+    /// <summary>Total items to back up (from Velero progress).</summary>
+    [JsonPropertyName("totalItems")]
+    [JsonProperty("totalItems")]
+    public int? TotalItems { get; set; }
 
     /// <summary>
     /// Standard Kubernetes status conditions for this backup.
@@ -72,7 +105,7 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
   /// </summary>
   public static class ConditionType
   {
-    /// <summary>VolSync ReplicationSource is actively syncing this backup.</summary>
+    /// <summary>Velero Backup is actively in progress (phase New or InProgress).</summary>
     public const string Synchronizing = "Synchronizing";
 
     /// <summary>Backup finished successfully and data is stored in the repository.</summary>
@@ -86,7 +119,7 @@ public partial class Backup : CustomKubernetesEntity<Backup.BackupSpec, Backup.B
 
     /// <summary>
     /// Backup data has been actively verified to exist in the repository.
-    /// True = data present; False = ReplicationSource deleted or data missing.
+    /// True = Velero Backup CR exists with phase=Completed; False = missing or incomplete.
     /// </summary>
     public const string DataVerified = "DataVerified";
   }
