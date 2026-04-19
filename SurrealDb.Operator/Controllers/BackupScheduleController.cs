@@ -1,5 +1,8 @@
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cronos;
+using k8s;
 using k8s.Autorest;
 using k8s.Models;
 using KubeOps.Abstractions.Rbac;
@@ -8,44 +11,58 @@ using KubeOps.Abstractions.Reconciliation.Controller;
 using KubeOps.KubernetesClient;
 using Microsoft.Extensions.Logging;
 using SurrealDb.Operator.Crd;
+using SurrealDb.Operator.Crd.External;
 using SurrealDb.Operator.Extensions;
 
 namespace SurrealDb.Operator.Controllers;
 
 [EntityRbac(typeof(BackupSchedule), Verbs = RbacVerb.All)]
 [EntityRbac(typeof(Backup), Verbs = RbacVerb.All)]
+[EntityRbac(typeof(VeleroSchedule), Verbs = RbacVerb.All)]
+[EntityRbac(typeof(VeleroDeleteBackupRequest), Verbs = RbacVerb.All)]
 public class BackupScheduleController(
   IKubernetesClient client,
+  ICustomObjectsOperations customObjects,
   ILogger<BackupScheduleController> logger
 ) : IEntityController<BackupSchedule>
 {
-  // Label placed on auto-created Backup CRs so they can be listed by schedule name.
+  private const string VeleroNamespace = "velero";
+  private const string FinalizerName = "surrealdb.io/schedule-finalizer";
   private const string ScheduleLabel = "surrealdb.io/schedule";
+  private const string VeleroScheduleLabelKey = "velero.io/schedule-name";
 
   private static readonly TimeSpan ShortRequeue = TimeSpan.FromSeconds(30);
   private static readonly TimeSpan MaxRequeue = TimeSpan.FromMinutes(10);
 
+  private static readonly JsonSerializerOptions StatusJsonOptions = new()
+  {
+    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+  };
+
   public async Task<ReconciliationResult<BackupSchedule>> ReconcileAsync(
     BackupSchedule entity, CancellationToken ct)
   {
-    var ns = entity.Metadata.NamespaceProperty;
-    logger.LogInformation("Reconciling BackupSchedule {Namespace}/{Name}",
-      ns, entity.Metadata.Name);
+    var ns = entity.Metadata.NamespaceProperty ?? "default";
+    logger.LogInformation("Reconciling BackupSchedule {Namespace}/{Name}", ns, entity.Metadata.Name);
 
-    // ── 1. Parse cron and determine next occurrence ───────────────────────
-    DateTimeOffset? nextOccurrence;
+    // Ensure finalizer for cross-namespace Velero Schedule cleanup.
+    if (entity.Metadata.Finalizers == null || !entity.Metadata.Finalizers.Contains(FinalizerName))
+    {
+      entity.Metadata.Finalizers ??= [];
+      entity.Metadata.Finalizers.Add(FinalizerName);
+      await client.UpdateAsync(entity, ct);
+    }
+
+    // ── 1. Validate cron expression (syntax only; Velero executes it) ──────
+    CronExpression? cronExpr;
     try
     {
-      var expr = CronExpression.Parse(entity.Spec.Schedule);
-      var from = entity.Status.LastBackupTime != null
-        ? DateTimeOffset.Parse(entity.Status.LastBackupTime)
-        : DateTimeOffset.UtcNow;
-      nextOccurrence = expr.GetNextOccurrence(from, TimeZoneInfo.Utc);
+      cronExpr = CronExpression.Parse(entity.Spec.Schedule);
     }
     catch (Exception ex)
     {
-      logger.LogWarning(
-        "Invalid cron expression '{Schedule}' in BackupSchedule {Name}: {Error}",
+      logger.LogWarning("Invalid cron expression '{Schedule}' in BackupSchedule {Name}: {Error}",
         entity.Spec.Schedule, entity.Metadata.Name, ex.Message);
       SetCondition(entity, "Ready", "False", "InvalidSchedule",
         $"Invalid cron expression: {ex.Message}");
@@ -53,23 +70,24 @@ public class BackupScheduleController(
       return ReconciliationResult<BackupSchedule>.Success(entity, MaxRequeue);
     }
 
-    // ── 2. Create Backup CR if due ────────────────────────────────────────
-    if (nextOccurrence == null || DateTimeOffset.UtcNow >= nextOccurrence.Value)
-    {
-      await CreateScheduledBackupAsync(entity, ns, ct);
-      entity.Status.LastBackupTime = DateTime.UtcNow.ToString("O");
+    // ── 2. Ensure Velero Schedule exists / is up-to-date ──────────────────
+    var veleroScheduleName = GetVeleroScheduleName(ns, entity.Metadata.Name);
+    await EnsureVeleroScheduleAsync(entity, veleroScheduleName, ns, ct);
+    entity.Status.VeleroScheduleName = veleroScheduleName;
 
-      // Recompute next occurrence from now.
-      var expr2 = CronExpression.Parse(entity.Spec.Schedule);
-      nextOccurrence = expr2.GetNextOccurrence(DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
-    }
+    // ── 3. Mirror Velero-spawned Backups into our namespace ────────────────
+    await SyncBackupCRsFromVeleroAsync(entity, veleroScheduleName, ns, ct);
 
-    entity.Status.NextBackupTime = nextOccurrence?.ToString("O");
-
-    // ── 3. GFS retention pass ─────────────────────────────────────────────
+    // ── 4. GFS retention pass ──────────────────────────────────────────────
     await RunRetentionPassAsync(entity, ns, ct);
 
-    // ── 4. Update status counts and conditions ────────────────────────────
+    // ── 5. Propagate expired Backups to Velero DeleteBackupRequests ────────
+    await PropagateExpirationToVeleroAsync(entity, ns, ct);
+
+    // ── 6. Sync schedule status from Velero Schedule ───────────────────────
+    await SyncScheduleStatusAsync(entity, veleroScheduleName, ct);
+
+    // ── 7. Update status counts and conditions ────────────────────────────
     var all = await client.ListAsync<Backup>(
       ns,
       labelSelector: $"{ScheduleLabel}={entity.Metadata.Name}",
@@ -82,11 +100,16 @@ public class BackupScheduleController(
       HasCondition(b, Backup.ConditionType.Expired, "True"));
 
     SetCondition(entity, "Ready", "True", "ScheduleActive",
-      $"Schedule is active; next backup at {entity.Status.NextBackupTime ?? "unknown"}");
+      $"Velero Schedule '{veleroScheduleName}' is active");
+    entity.Status.ObservedScheduleVersion = entity.Metadata.Generation;
 
     await client.UpdateStatusAsync(entity, ct);
 
-    // Requeue at next occurrence, clamped to [30s, 10min].
+    // Requeue based on next cron occurrence, clamped to [30s, 10min].
+    var from = entity.Status.LastBackupTime != null
+      ? DateTimeOffset.Parse(entity.Status.LastBackupTime)
+      : DateTimeOffset.UtcNow;
+    var nextOccurrence = cronExpr.GetNextOccurrence(from, TimeZoneInfo.Utc);
     var delay = nextOccurrence.HasValue
       ? nextOccurrence.Value - DateTimeOffset.UtcNow
       : MaxRequeue;
@@ -94,32 +117,178 @@ public class BackupScheduleController(
       TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, ShortRequeue.TotalSeconds, MaxRequeue.TotalSeconds)));
   }
 
-  public Task<ReconciliationResult<BackupSchedule>> DeletedAsync(
+  public async Task<ReconciliationResult<BackupSchedule>> DeletedAsync(
     BackupSchedule entity, CancellationToken ct)
   {
-    logger.LogInformation("BackupSchedule {Namespace}/{Name} deleted",
-      entity.Metadata.NamespaceProperty, entity.Metadata.Name);
-    // Owner references on created Backup CRs handle cascading delete.
-    return Task.FromResult(ReconciliationResult<BackupSchedule>.Success(entity));
+    var ns = entity.Metadata.NamespaceProperty ?? "default";
+    logger.LogInformation("BackupSchedule {Namespace}/{Name} deleted — cleaning up Velero Schedule",
+      ns, entity.Metadata.Name);
+
+    if (!string.IsNullOrEmpty(entity.Status.VeleroScheduleName))
+      await DeleteVeleroScheduleAsync(entity.Status.VeleroScheduleName, ct);
+
+    return ReconciliationResult<BackupSchedule>.Success(entity);
   }
 
-  // ─── Backup creation ──────────────────────────────────────────────────────
+  // ─── Velero Schedule provisioning ────────────────────────────────────────
 
-  private async Task CreateScheduledBackupAsync(
-    BackupSchedule entity, string? ns, CancellationToken ct)
+  private async Task EnsureVeleroScheduleAsync(
+    BackupSchedule entity, string veleroScheduleName, string ns, CancellationToken ct)
   {
-    var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-    // Name pattern: {cluster}-{schedule}-{timestamp}, truncated to 63 chars
-    // keeping the 15-char "-{timestamp}" suffix intact.
-    var suffix = $"-{timestamp}";
-    var prefix = $"{entity.Spec.ClusterRef.Name}-{entity.Metadata.Name}";
-    var maxPrefix = 63 - suffix.Length;
-    if (prefix.Length > maxPrefix)
-      prefix = prefix[..maxPrefix];
-    var name = prefix + suffix;
-
     var retentionPolicy = entity.Spec.BackupTemplate?.Spec.RetentionPolicy ?? RetentionPolicy.Soft;
     var expiresAt = ComputeExpiresAt(entity.Spec.Retain);
+    string ttl;
+    if (expiresAt.HasValue)
+    {
+      var remaining = expiresAt.Value - DateTime.UtcNow + TimeSpan.FromDays(7);
+      if (remaining < TimeSpan.FromHours(1)) remaining = TimeSpan.FromDays(37);
+      ttl = $"{(long)remaining.TotalHours}h0m0s";
+    }
+    else
+    {
+      ttl = "888h0m0s";
+    }
+
+    // Pre-serialize sub-objects to avoid raw-string interpolation conflicts with literal braces.
+    var labelSelectorJson = JsonSerializer.Serialize(new
+    {
+      matchLabels = new Dictionary<string, string>
+      {
+        ["app.kubernetes.io/instance"] = entity.Spec.ClusterRef.Name,
+      },
+    });
+    var bslName = BackupDestinationController.GetBslName(ns, entity.Spec.DestinationRef.Name);
+
+    var scheduleJson = $$"""
+      {
+        "apiVersion": "velero.io/v1",
+        "kind": "Schedule",
+        "metadata": {
+          "name": "{{veleroScheduleName}}",
+          "namespace": "{{VeleroNamespace}}",
+          "labels": {
+            "app.kubernetes.io/managed-by": "surrealdb-operator",
+            "surrealdb.io/schedule-namespace": "{{ns}}",
+            "surrealdb.io/schedule-name": "{{entity.Metadata.Name}}"
+          }
+        },
+        "spec": {
+          "schedule": {{JsonSerializer.Serialize(entity.Spec.Schedule)}},
+          "template": {
+            "includedNamespaces": [{{JsonSerializer.Serialize(ns)}}],
+            "labelSelector": {{labelSelectorJson}},
+            "defaultVolumesToFsBackup": true,
+            "snapshotVolumes": false,
+            "storageLocation": {{JsonSerializer.Serialize(bslName)}},
+            "ttl": "{{ttl}}"
+          },
+          "paused": false,
+          "useOwnerReferencesInBackup": false
+        }
+      }
+      """;
+
+    logger.LogInformation("Applying Velero Schedule {Name} in velero namespace", veleroScheduleName);
+    try
+    {
+      await customObjects.PatchNamespacedCustomObjectAsync(
+        new V1Patch(scheduleJson, V1Patch.PatchType.ApplyPatch),
+        "velero.io", "v1", VeleroNamespace, "schedules", veleroScheduleName,
+        fieldManager: "surrealdb-operator", force: true,
+        cancellationToken: ct);
+      logger.LogInformation("Successfully applied Velero Schedule {Name}", veleroScheduleName);
+    }
+    catch (Exception ex)
+    {
+      logger.LogError(ex, "Failed to apply Velero Schedule {Name}", veleroScheduleName);
+      throw;
+    }
+  }
+
+  private async Task DeleteVeleroScheduleAsync(string veleroScheduleName, CancellationToken ct)
+  {
+    try
+    {
+      await customObjects.DeleteNamespacedCustomObjectAsync(
+        "velero.io", "v1", VeleroNamespace, "schedules", veleroScheduleName,
+        cancellationToken: ct);
+      logger.LogInformation("Deleted Velero Schedule {Name}", veleroScheduleName);
+    }
+    catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+    {
+      logger.LogDebug("Velero Schedule {Name} already gone", veleroScheduleName);
+    }
+    catch (Exception ex)
+    {
+      logger.LogWarning(ex, "Error deleting Velero Schedule {Name}", veleroScheduleName);
+    }
+  }
+
+  // ─── Mirror Velero Backups → our Backup CRs ───────────────────────────────
+
+  private async Task SyncBackupCRsFromVeleroAsync(
+    BackupSchedule entity, string veleroScheduleName, string ns, CancellationToken ct)
+  {
+    // List Velero Backups spawned by this Schedule.
+    IList<VeleroBackup> veleroBackups;
+    try
+    {
+      veleroBackups = await client.ListAsync<VeleroBackup>(
+        VeleroNamespace,
+        labelSelector: $"{VeleroScheduleLabelKey}={veleroScheduleName}",
+        cancellationToken: ct);
+    }
+    catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+    {
+      logger.LogDebug("Velero CRDs not installed or no Backups for Schedule {Name}", veleroScheduleName);
+      return;
+    }
+
+    // List existing our Backup CRs for this schedule.
+    var existingBackups = await client.ListAsync<Backup>(
+      ns,
+      labelSelector: $"{ScheduleLabel}={entity.Metadata.Name}",
+      cancellationToken: ct);
+    var existingVeleroNames = existingBackups
+      .Where(b => b.Status.VeleroBackupName != null)
+      .Select(b => b.Status.VeleroBackupName!)
+      .ToHashSet();
+
+    // Create mirroring Backup CRs for any Velero Backup not yet mirrored.
+    foreach (var vb in veleroBackups.Where(vb => !existingVeleroNames.Contains(vb.Metadata.Name)))
+    {
+      await CreateMirrorBackupAsync(entity, vb, ns, ct);
+
+      // Track the most recent velero backup name.
+      if (entity.Status.LastVeleroBackupName == null ||
+          (vb.Metadata.CreationTimestamp ?? DateTime.MinValue) >
+          (existingBackups.MaxBy(b => b.Metadata.CreationTimestamp)?.Metadata.CreationTimestamp ?? DateTime.MinValue))
+      {
+        entity.Status.LastVeleroBackupName = vb.Metadata.Name;
+      }
+    }
+  }
+
+  private async Task CreateMirrorBackupAsync(
+    BackupSchedule schedule, VeleroBackup veleroBackup, string ns, CancellationToken ct)
+  {
+    var timestamp = (veleroBackup.Metadata.CreationTimestamp ?? DateTime.UtcNow).ToString("yyyyMMddHHmmss");
+    var suffix = $"-{timestamp}";
+    var prefix = $"{schedule.Spec.ClusterRef.Name}-{schedule.Metadata.Name}";
+    var maxPrefix = 63 - suffix.Length;
+    if (prefix.Length > maxPrefix) prefix = prefix[..maxPrefix];
+    var name = (prefix + suffix).ToLowerInvariant();
+
+    // Initial conditions based on current Velero phase.
+    var veleroPhase = veleroBackup.Status?.Phase;
+    var isSynchronizing = veleroPhase is VeleroBackup.Phases.New
+      or VeleroBackup.Phases.InProgress
+      or VeleroBackup.Phases.Queued
+      or VeleroBackup.Phases.ReadyToStart;
+    var isComplete = veleroPhase == VeleroBackup.Phases.Completed;
+
+    var retentionPolicy = schedule.Spec.BackupTemplate?.Spec.RetentionPolicy ?? RetentionPolicy.Soft;
+    var expiresAt = ComputeExpiresAt(schedule.Spec.Retain);
 
     var backup = new Backup
     {
@@ -130,29 +299,75 @@ public class BackupScheduleController(
         Labels = new Dictionary<string, string>
         {
           [KubernetesExtensions.ManagedByLabel] = KubernetesExtensions.ManagedByValue,
-          [ScheduleLabel] = entity.Metadata.Name,
+          [ScheduleLabel] = schedule.Metadata.Name,
         },
-        OwnerReferences = [CreateOwnerReference(entity)],
+        OwnerReferences =
+        [
+          new V1OwnerReference
+          {
+            ApiVersion = schedule.ApiVersion,
+            Kind = schedule.Kind,
+            Name = schedule.Metadata.Name,
+            Uid = schedule.Metadata.Uid,
+            Controller = true,
+            BlockOwnerDeletion = true,
+          }
+        ],
       },
       Spec = new Backup.BackupSpec
       {
-        ClusterRef = new Backup.ResourceRef { Name = entity.Spec.ClusterRef.Name },
-        DestinationRef = new Backup.ResourceRef { Name = entity.Spec.DestinationRef.Name },
-        ScheduleRef = new Backup.ResourceRef { Name = entity.Metadata.Name },
+        ClusterRef = new Backup.ResourceRef { Name = schedule.Spec.ClusterRef.Name },
+        DestinationRef = new Backup.ResourceRef { Name = schedule.Spec.DestinationRef.Name },
+        ScheduleRef = new Backup.ResourceRef { Name = schedule.Metadata.Name },
         ExpiresAt = expiresAt,
         RetentionPolicy = retentionPolicy,
       },
     };
 
+    // Pre-populate status with veleroBackupName and initial condition.
+    if (isSynchronizing)
+    {
+      backup.Status.Conditions =
+      [
+        new V1Condition
+        {
+          Type = Backup.ConditionType.Synchronizing,
+          Status = "True",
+          Reason = "VeleroBackupInProgress",
+          Message = $"Velero Backup '{veleroBackup.Metadata.Name}' is in progress",
+          LastTransitionTime = DateTime.UtcNow,
+        }
+      ];
+    }
+    else if (isComplete)
+    {
+      backup.Status.Conditions =
+      [
+        new V1Condition
+        {
+          Type = Backup.ConditionType.Complete,
+          Status = "True",
+          Reason = "VeleroBackupComplete",
+          Message = $"Velero Backup '{veleroBackup.Metadata.Name}' completed",
+          LastTransitionTime = DateTime.UtcNow,
+        }
+      ];
+      backup.Status.CompletedAt = veleroBackup.Status?.CompletionTimestamp;
+    }
+
+    backup.Status.VeleroBackupName = veleroBackup.Metadata.Name;
+    backup.Status.SnapshotId = veleroBackup.Metadata.Name;
+    backup.Status.StartedAt = veleroBackup.Status?.StartTimestamp ?? veleroBackup.Metadata.CreationTimestamp;
+
     try
     {
       await client.CreateAsync(backup, ct);
-      logger.LogInformation("Created scheduled Backup {Namespace}/{Name}", ns, name);
+      logger.LogInformation("Created mirror Backup {Namespace}/{Name} for Velero Backup {VeleroName}",
+        ns, name, veleroBackup.Metadata.Name);
     }
     catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.Conflict)
     {
-      // Timestamp collision is astronomically unlikely but handled for safety.
-      logger.LogWarning("Backup {Name} already exists, skipping creation", name);
+      logger.LogDebug("Mirror Backup {Name} already exists", name);
     }
   }
 
@@ -193,12 +408,11 @@ public class BackupScheduleController(
       await client.UpdateStatusAsync(b, ct);
     }
 
-    // Delete backups whose data is missing (DataVerified=False) — stale CR references.
+    // Delete backups whose data is missing (DataVerified=False).
     foreach (var b in backups.Where(b => HasCondition(b, Backup.ConditionType.DataVerified, "False")))
     {
       await client.DeleteAsync(b, ct);
-      logger.LogInformation("Deleted data-missing Backup {Namespace}/{Name}",
-        ns, b.Metadata.Name);
+      logger.LogInformation("Deleted data-missing Backup {Namespace}/{Name}", ns, b.Metadata.Name);
     }
 
     // Enforce hardRetentionLimit: delete oldest Expired first, then oldest Active.
@@ -215,18 +429,97 @@ public class BackupScheduleController(
         ?? counted.First();
       await client.DeleteAsync(victim, ct);
       if (!HasCondition(victim, Backup.ConditionType.Expired, "True"))
-        logger.LogWarning(
-          "Hard retention limit exceeded: force-deleting Active Backup {Name}", victim.Metadata.Name);
+        logger.LogWarning("Hard retention limit exceeded: force-deleting Active Backup {Name}", victim.Metadata.Name);
       else
         logger.LogInformation("Hard retention: deleted Expired Backup {Name}", victim.Metadata.Name);
       counted.Remove(victim);
     }
   }
 
-  /// <summary>
-  /// GFS keep-set: returns the names of Backup CRs that should NOT be marked Expired.
-  /// Applies last-N, hourly, daily, weekly, monthly, and yearly windows.
-  /// </summary>
+  // ─── Propagate expirations to Velero ─────────────────────────────────────
+
+  private async Task PropagateExpirationToVeleroAsync(
+    BackupSchedule entity, string ns, CancellationToken ct)
+  {
+    var expiredBackups = await client.ListAsync<Backup>(
+      ns,
+      labelSelector: $"{ScheduleLabel}={entity.Metadata.Name}",
+      cancellationToken: ct);
+
+    foreach (var b in expiredBackups.Where(b =>
+      HasCondition(b, Backup.ConditionType.Expired, "True") &&
+      !string.IsNullOrEmpty(b.Status.VeleroBackupName)))
+    {
+      var dbrName = $"{b.Status.VeleroBackupName}-del";
+      var dbrJson = $$"""
+        {
+          "apiVersion": "velero.io/v1",
+          "kind": "DeleteBackupRequest",
+          "metadata": {
+            "name": "{{dbrName}}",
+            "namespace": "{{VeleroNamespace}}",
+            "labels": {
+              "app.kubernetes.io/managed-by": "surrealdb-operator",
+              "surrealdb.io/schedule": "{{entity.Metadata.Name}}"
+            }
+          },
+          "spec": {
+            "backupName": "{{b.Status.VeleroBackupName}}"
+          }
+        }
+        """;
+
+      try
+      {
+        await customObjects.CreateNamespacedCustomObjectAsync(
+          JsonSerializer.Deserialize<object>(dbrJson),
+          "velero.io", "v1", VeleroNamespace, "deletebackuprequests",
+          cancellationToken: ct);
+        logger.LogInformation("Created DeleteBackupRequest {Name} for expired Backup {BackupName}",
+          dbrName, b.Metadata.Name);
+      }
+      catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.Conflict)
+      {
+        // Already exists — idempotent.
+      }
+      catch (Exception ex)
+      {
+        logger.LogWarning(ex, "Failed to create DeleteBackupRequest for {BackupName}", b.Metadata.Name);
+      }
+    }
+  }
+
+  // ─── Schedule status sync ─────────────────────────────────────────────────
+
+  private async Task SyncScheduleStatusAsync(
+    BackupSchedule entity, string veleroScheduleName, CancellationToken ct)
+  {
+    try
+    {
+      var raw = await customObjects.GetNamespacedCustomObjectAsync(
+        "velero.io", "v1", VeleroNamespace, "schedules", veleroScheduleName,
+        cancellationToken: ct);
+      var json = raw.ToString() ?? "{}";
+      using var doc = JsonDocument.Parse(json);
+      if (!doc.RootElement.TryGetProperty("status", out var statusEl)) return;
+
+      if (statusEl.TryGetProperty("lastBackup", out var lb) && lb.ValueKind == JsonValueKind.String)
+        entity.Status.LastBackupTime = lb.GetString();
+    }
+    catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+    {
+      logger.LogDebug("Velero Schedule {Name} not found during status sync", veleroScheduleName);
+    }
+  }
+
+  // ─── Name helpers ─────────────────────────────────────────────────────────
+
+  /// <summary>Returns the Velero Schedule name: "{sourceNs}-{scheduleName}-sch".</summary>
+  private static string GetVeleroScheduleName(string sourceNs, string scheduleName) =>
+    $"{sourceNs}-{scheduleName}-sch".ToLowerInvariant();
+
+  // ─── GFS keep-set ─────────────────────────────────────────────────────────
+
   private static HashSet<string> ComputeKeepSet(
     IList<Backup> active, BackupSchedule.RetainSpec retain)
   {
@@ -237,7 +530,6 @@ public class BackupScheduleController(
     var keep = new HashSet<string>();
     var now = DateTime.UtcNow;
 
-    // Always keep the N most recent regardless of age.
     foreach (var b in sorted.Take(retain.Last ?? 0))
       keep.Add(b.Metadata.Name);
 
@@ -251,7 +543,6 @@ public class BackupScheduleController(
 
     if (retain.Weekly.HasValue)
     {
-      // Align to Monday (ISO week start).
       var weekStart = now.Date.AddDays(-(int)now.DayOfWeek == 0 ? 6 : (int)now.DayOfWeek - 1);
       KeepBestPerWindow(sorted, keep, retain.Weekly.Value,
         w => (weekStart.AddDays(-w * 7), weekStart.AddDays((-w + 1) * 7)));
@@ -274,14 +565,8 @@ public class BackupScheduleController(
     return keep;
   }
 
-  /// <summary>
-  /// For each of <paramref name="count"/> windows produced by <paramref name="windowFor"/>,
-  /// adds the most recent backup within that window to <paramref name="keep"/>.
-  /// </summary>
   private static void KeepBestPerWindow(
-    List<Backup> sorted,
-    HashSet<string> keep,
-    int count,
+    List<Backup> sorted, HashSet<string> keep, int count,
     Func<int, (DateTime Start, DateTime End)> windowFor)
   {
     for (var i = 0; i < count; i++)
@@ -297,26 +582,19 @@ public class BackupScheduleController(
     }
   }
 
-  /// <summary>
-  /// Returns the farthest expiry time implied by the retention spec.
-  /// Returns null when only <see cref="BackupSchedule.RetainSpec.Last"/> is configured
-  /// (count-based retention has no fixed time horizon).
-  /// </summary>
   private static DateTime? ComputeExpiresAt(BackupSchedule.RetainSpec retain)
   {
     var now = DateTime.UtcNow;
     var candidates = new List<DateTime>();
-
     if (retain.Yearly.HasValue)  candidates.Add(now.AddYears(retain.Yearly.Value));
     if (retain.Monthly.HasValue) candidates.Add(now.AddMonths(retain.Monthly.Value));
     if (retain.Weekly.HasValue)  candidates.Add(now.AddDays(retain.Weekly.Value * 7));
     if (retain.Daily.HasValue)   candidates.Add(now.AddDays(retain.Daily.Value));
     if (retain.Hourly.HasValue)  candidates.Add(now.AddHours(retain.Hourly.Value));
-
     return candidates.Count > 0 ? candidates.Max() : null;
   }
 
-  // ─── Helpers ──────────────────────────────────────────────────────────────
+  // ─── Condition helpers ────────────────────────────────────────────────────
 
   private static bool HasCondition(Backup entity, string type, string status) =>
     entity.Status.Conditions?.Any(c => c.Type == type && c.Status == status) == true;
@@ -326,23 +604,15 @@ public class BackupScheduleController(
   {
     entity.Status.Conditions ??= [];
     var idx = entity.Status.Conditions.FindIndex(c => c.Type == type);
-    // Only update LastTransitionTime when the Status value actually changes.
     var existing = idx >= 0 ? entity.Status.Conditions[idx] : null;
-    var transitionTime = existing?.Status == status
-      ? existing.LastTransitionTime
-      : DateTime.UtcNow;
+    var transitionTime = existing?.Status == status ? existing.LastTransitionTime : DateTime.UtcNow;
     var condition = new V1Condition
     {
-      Type = type,
-      Status = status,
-      Reason = reason,
-      Message = message,
+      Type = type, Status = status, Reason = reason, Message = message,
       LastTransitionTime = transitionTime,
     };
-    if (idx >= 0)
-      entity.Status.Conditions[idx] = condition;
-    else
-      entity.Status.Conditions.Add(condition);
+    if (idx >= 0) entity.Status.Conditions[idx] = condition;
+    else entity.Status.Conditions.Add(condition);
   }
 
   private static void SetCondition(
@@ -350,33 +620,14 @@ public class BackupScheduleController(
   {
     entity.Status.Conditions ??= [];
     var idx = entity.Status.Conditions.FindIndex(c => c.Type == type);
-    // Only update LastTransitionTime when the Status value actually changes.
     var existing = idx >= 0 ? entity.Status.Conditions[idx] : null;
-    var transitionTime = existing?.Status == status
-      ? existing.LastTransitionTime
-      : DateTime.UtcNow;
+    var transitionTime = existing?.Status == status ? existing.LastTransitionTime : DateTime.UtcNow;
     var condition = new V1Condition
     {
-      Type = type,
-      Status = status,
-      Reason = reason,
-      Message = message,
+      Type = type, Status = status, Reason = reason, Message = message,
       LastTransitionTime = transitionTime,
     };
-    if (idx >= 0)
-      entity.Status.Conditions[idx] = condition;
-    else
-      entity.Status.Conditions.Add(condition);
+    if (idx >= 0) entity.Status.Conditions[idx] = condition;
+    else entity.Status.Conditions.Add(condition);
   }
-
-  private static V1OwnerReference CreateOwnerReference(BackupSchedule entity) =>
-    new()
-    {
-      ApiVersion = entity.ApiVersion,
-      Kind = entity.Kind,
-      Name = entity.Metadata.Name,
-      Uid = entity.Metadata.Uid,
-      Controller = true,
-      BlockOwnerDeletion = true,
-    };
 }
