@@ -122,10 +122,12 @@ public class BackupController(
     if (cluster.Spec.Storage.Backend == StorageBackend.Memory)
       return await FailAsync(entity, "Backup not supported for memory backend", ct);
 
-    // For RocksDB: scale Deployment to 0 before creating the Velero Backup to release
-    // the RocksDB LOCK file. Velero needs the PVC idle to get a consistent snapshot.
-    if (cluster.Spec.Storage.Backend == StorageBackend.RocksDb)
-      await FreezeDeploymentAsync(cluster, ns, ct);
+    // NOTE: We deliberately do NOT scale the Deployment to 0 before backup.
+    // Velero's File-System Backup (Kopia) requires the source pod to be RUNNING with
+    // the PVC mounted — scaling to 0 unmounts the volume and skips PodVolumeBackup
+    // creation entirely. RocksDB's WAL replay handles the small inconsistency window
+    // on restore. For stricter consistency users may add Velero exec pre/post hooks
+    // via pod annotations on the SurrealDB Deployment template.
 
     // Build and create Velero Backup in the velero namespace.
     var veleroBackupName = BuildVeleroBackupName(ns, entity.Metadata.Name, entity.Metadata.Uid ?? "");
@@ -136,9 +138,6 @@ public class BackupController(
     catch (Exception ex)
     {
       logger.LogError(ex, "Failed to create Velero Backup {Name}", veleroBackupName);
-      // Restore Deployment replicas before failing.
-      if (cluster.Spec.Storage.Backend == StorageBackend.RocksDb)
-        await UnfreezeDeploymentIfNeededAsync(cluster, ns, ct);
       return await FailAsync(entity, $"Failed to create Velero Backup: {ex.Message}", ct);
     }
 
