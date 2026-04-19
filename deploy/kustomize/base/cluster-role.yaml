@@ -17,6 +17,8 @@ rules:
       - backupdestinations/status
       - backupschedules
       - backupschedules/status
+      - restores
+      - restores/status
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
   # Core: namespaces, service accounts, services, configmaps, secrets, events, PVCs
@@ -39,9 +41,14 @@ rules:
     resources: ["clusters", "pdgroups", "tikvgroups"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
-  # VolSync — backup integration
-  - apiGroups: ["volsync.backube"]
-    resources: ["replicationsources"]
+  # Velero — backup integration (cross-namespace into velero ns)
+  - apiGroups: ["velero.io"]
+    resources:
+      - backups
+      - restores
+      - schedules
+      - backupstoragelocations
+      - deletebackuprequests
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
   # cert-manager — TLS integration
