@@ -1,5 +1,6 @@
 using k8s.Models;
 using SurrealDb.Operator.Crd;
+using SurrealDb.Operator.Crd.External;
 using SurrealDb.Operator.Controllers;
 using SurrealDb.Operator.Extensions;
 
@@ -449,15 +450,44 @@ public class BackupE2ETests
         Retain = new BackupSchedule.RetainSpec { Last = 5 },
       },
     });
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace),
+      s => s?.Metadata.Finalizers?.Any() == true,
+      "BackupSchedule finalizer not set before mirror test");
+    var initialSchedule = await Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace);
+    initialSchedule!.Metadata.Annotations ??= new Dictionary<string, string>();
+    initialSchedule.Metadata.Annotations["surrealdb.io/test-reconcile"] = Guid.NewGuid().ToString("N");
+    await Fixture.Client.UpdateAsync(initialSchedule);
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace),
-      s => s != null,
-      "BackupSchedule not found after creation");
+      s => !string.IsNullOrEmpty(s?.Status.VeleroScheduleName),
+      "BackupSchedule did not record the Velero Schedule name");
 
     var schedule = await Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace);
-    schedule!.Status.LastBackupTime = "2020-01-01T00:00:00Z";
-    await Fixture.Client.UpdateStatusAsync(schedule, CancellationToken.None);
+    var veleroScheduleName = $"{Fixture.Namespace}-{scheduleName}-sch".ToLowerInvariant();
+    await Fixture.Client.CreateAsync(new VeleroBackup
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = $"{Fixture.Namespace}-e2e-schedule-velero-backup",
+        NamespaceProperty = "velero",
+        Labels = new Dictionary<string, string>
+        {
+          ["velero.io/schedule-name"] = veleroScheduleName,
+          ["surrealdb.io/backup-namespace"] = Fixture.Namespace,
+        },
+      },
+      Spec = new VeleroBackup.VeleroBackupSpec
+      {
+        IncludedNamespaces = [Fixture.Namespace],
+        SnapshotVolumes = false,
+      },
+    });
+
+    schedule!.Metadata.Annotations ??= new Dictionary<string, string>();
+    schedule.Metadata.Annotations["surrealdb.io/test-reconcile"] = Guid.NewGuid().ToString("N");
+    await Fixture.Client.UpdateAsync(schedule);
 
     await WaitForAsync(
       async () =>

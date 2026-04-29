@@ -54,8 +54,7 @@ test: test-unit test-integration test-e2e
 run:
     dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 
-# Install Velero v1.18 against the JuiceFS S3 gateway with the node-agent kubelet root
-velero-install kubelet_root="/var/lib/k0s/kubelet":
+_velero-cli:
     #!/usr/bin/env bash
     set -euo pipefail
     if ! command -v velero >/dev/null 2>&1; then
@@ -66,6 +65,16 @@ velero-install kubelet_root="/var/lib/k0s/kubelet":
       cp /tmp/velero-v1.18.0-linux-amd64/velero "$HOME/.local/bin/"
       chmod +x "$HOME/.local/bin/velero"
     fi
+
+# Install only Velero CRDs for controller integration tests
+velero-crds: _velero-cli
+    kubectl create namespace velero --dry-run=client -o yaml | kubectl apply -f -
+    velero install --crds-only --dry-run -o yaml | kubectl apply --server-side -f -
+
+# Install Velero v1.18 against the JuiceFS S3 gateway with the node-agent kubelet root
+velero-install kubelet_root="/var/lib/k0s/kubelet": _velero-cli
+    #!/usr/bin/env bash
+    set -euo pipefail
     cat > /tmp/credentials-velero <<EOF
     [default]
     aws_access_key_id = admin

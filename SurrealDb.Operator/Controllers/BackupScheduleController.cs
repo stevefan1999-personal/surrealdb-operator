@@ -27,7 +27,6 @@ public class BackupScheduleController(
 ) : IEntityController<BackupSchedule>
 {
   private const string VeleroNamespace = "velero";
-  private const string FinalizerName = "surrealdb.io/schedule-finalizer";
   private const string ScheduleLabel = "surrealdb.io/schedule";
   private const string VeleroScheduleLabelKey = "velero.io/schedule-name";
 
@@ -46,14 +45,6 @@ public class BackupScheduleController(
     var ns = entity.Metadata.NamespaceProperty ?? "default";
     logger.LogInformation("Reconciling BackupSchedule {Namespace}/{Name}", ns, entity.Metadata.Name);
 
-    // Ensure finalizer for cross-namespace Velero Schedule cleanup.
-    if (entity.Metadata.Finalizers == null || !entity.Metadata.Finalizers.Contains(FinalizerName))
-    {
-      entity.Metadata.Finalizers ??= [];
-      entity.Metadata.Finalizers.Add(FinalizerName);
-      await client.UpdateAsync(entity, ct);
-    }
-
     // ── 1. Validate cron expression (syntax only; Velero executes it) ──────
     CronExpression? cronExpr;
     try
@@ -66,7 +57,7 @@ public class BackupScheduleController(
         entity.Spec.Schedule, entity.Metadata.Name, ex.Message);
       SetCondition(entity, "Ready", "False", "InvalidSchedule",
         $"Invalid cron expression: {ex.Message}");
-      await client.UpdateStatusAsync(entity, ct);
+      await CommitStatusAsync(entity, ct);
       return ReconciliationResult<BackupSchedule>.Success(entity, MaxRequeue);
     }
 
@@ -103,7 +94,7 @@ public class BackupScheduleController(
       $"Velero Schedule '{veleroScheduleName}' is active");
     entity.Status.ObservedScheduleVersion = entity.Metadata.Generation;
 
-    await client.UpdateStatusAsync(entity, ct);
+    await CommitStatusAsync(entity, ct);
 
     // Requeue based on next cron occurrence, clamped to [30s, 10min].
     var from = entity.Status.LastBackupTime != null
@@ -292,6 +283,8 @@ public class BackupScheduleController(
 
     var backup = new Backup
     {
+      ApiVersion = "surrealdb.io/v1alpha1",
+      Kind = "Backup",
       Metadata = new V1ObjectMeta
       {
         Name = name,
@@ -451,29 +444,19 @@ public class BackupScheduleController(
       !string.IsNullOrEmpty(b.Status.VeleroBackupName)))
     {
       var dbrName = $"{b.Status.VeleroBackupName}-del";
-      var dbrJson = $$"""
+      var request = VeleroDeleteBackupRequests.Create(
+        dbrName,
+        b.Status.VeleroBackupName!,
+        new Dictionary<string, string>
         {
-          "apiVersion": "velero.io/v1",
-          "kind": "DeleteBackupRequest",
-          "metadata": {
-            "name": "{{dbrName}}",
-            "namespace": "{{VeleroNamespace}}",
-            "labels": {
-              "app.kubernetes.io/managed-by": "surrealdb-operator",
-              "surrealdb.io/schedule": "{{entity.Metadata.Name}}"
-            }
-          },
-          "spec": {
-            "backupName": "{{b.Status.VeleroBackupName}}"
-          }
-        }
-        """;
+          ["surrealdb.io/schedule"] = entity.Metadata.Name,
+        });
 
       try
       {
         await customObjects.CreateAsync(
-          JsonSerializer.Deserialize<object>(dbrJson),
-          "velero.io", "v1", VeleroNamespace, "deletebackuprequests",
+          request,
+          "velero.io", "v1", VeleroDeleteBackupRequests.Namespace, VeleroDeleteBackupRequests.Plural,
           cancellationToken: ct);
         logger.LogInformation("Created DeleteBackupRequest {Name} for expired Backup {BackupName}",
           dbrName, b.Metadata.Name);
@@ -509,6 +492,33 @@ public class BackupScheduleController(
     catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
     {
       logger.LogDebug("Velero Schedule {Name} not found during status sync", veleroScheduleName);
+    }
+  }
+
+  private async Task CommitStatusAsync(BackupSchedule entity, CancellationToken ct)
+  {
+    var ns = entity.Metadata.NamespaceProperty ?? "default";
+    var name = entity.Metadata.Name;
+    var statusJson = JsonSerializer.Serialize(entity.Status, StatusJsonOptions);
+    var patchJson = $"{{\"status\":{statusJson}}}";
+    logger.LogInformation("CommitStatus BackupSchedule {Namespace}/{Name}: {Json}", ns, name, patchJson);
+    try
+    {
+      await customObjects.PatchStatusAsync(
+        new V1Patch(patchJson, V1Patch.PatchType.MergePatch),
+        "surrealdb.io", "v1alpha1", ns, "backupschedules", name,
+        cancellationToken: ct);
+    }
+    catch (Exception ex)
+    {
+      logger.LogWarning(ex,
+        "PatchStatus failed for BackupSchedule {Namespace}/{Name}; retrying with latest resource version",
+        ns, name);
+      var latest = await client.GetAsync<BackupSchedule>(name, ns, ct);
+      if (latest == null)
+        throw;
+      latest.Status = entity.Status;
+      await client.UpdateStatusAsync(latest, ct);
     }
   }
 

@@ -1,5 +1,6 @@
 using k8s.Models;
 using SurrealDb.Operator.Crd;
+using SurrealDb.Operator.Crd.External;
 using SurrealDb.Operator.Controllers;
 
 namespace SurrealDb.Operator.Tests.Integration;
@@ -247,6 +248,20 @@ public class BackupIntegrationTests
       () => Fixture.Client.GetAsync<BackupDestination>(destName, Fixture.Namespace),
       d => !string.IsNullOrEmpty(d?.Status.BslName),
       "BackupDestination did not record a BslName before memory backup test");
+    var destination = await Fixture.Client.GetAsync<BackupDestination>(destName, Fixture.Namespace);
+    destination!.Status.Ready = true;
+    destination.Status.Conditions =
+    [
+      new V1Condition
+      {
+        Type = "Ready",
+        Status = "True",
+        Reason = "TestReady",
+        Message = "Marked ready by integration test",
+        LastTransitionTime = DateTime.UtcNow,
+      },
+    ];
+    await Fixture.Client.UpdateStatusAsync(destination, CancellationToken.None);
 
     await Fixture.Client.CreateAsync(new SurrealDbCluster
     {
@@ -258,6 +273,10 @@ public class BackupIntegrationTests
         Storage = new SurrealDbCluster.StorageSpec { Backend = StorageBackend.Memory },
       },
     });
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<SurrealDbCluster>(clusterName, Fixture.Namespace),
+      c => c?.Metadata.Finalizers?.Any() == true,
+      "SurrealDbCluster was not observed by the operator before memory backup test");
 
     await Fixture.Client.CreateAsync(new Backup
     {
@@ -346,6 +365,14 @@ public class BackupIntegrationTests
         Retain = new BackupSchedule.RetainSpec { Last = 5 },
       },
     });
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace),
+      s => s?.Metadata.Finalizers?.Any() == true,
+      "BackupSchedule finalizer not set before invalid cron status check");
+    var invalidSchedule = await Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace);
+    invalidSchedule!.Metadata.Annotations ??= new Dictionary<string, string>();
+    invalidSchedule.Metadata.Annotations["surrealdb.io/test-reconcile"] = Guid.NewGuid().ToString("N");
+    await Fixture.Client.UpdateAsync(invalidSchedule);
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace),
@@ -487,16 +514,44 @@ public class BackupIntegrationTests
         Retain = new BackupSchedule.RetainSpec { Last = 5 },
       },
     });
+    await WaitForAsync(
+      () => Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace),
+      s => s?.Metadata.Finalizers?.Any() == true,
+      "BackupSchedule finalizer not set before cascade test");
+    var initialSchedule = await Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace);
+    initialSchedule!.Metadata.Annotations ??= new Dictionary<string, string>();
+    initialSchedule.Metadata.Annotations["surrealdb.io/test-reconcile"] = Guid.NewGuid().ToString("N");
+    await Fixture.Client.UpdateAsync(initialSchedule);
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace),
-      s => s != null,
-      "BackupSchedule not found after creation");
+      s => !string.IsNullOrEmpty(s?.Status.VeleroScheduleName),
+      "BackupSchedule did not record the Velero Schedule name");
 
-    // Patch LastBackupTime to the past so the next occurrence is overdue.
     var schedule = await Fixture.Client.GetAsync<BackupSchedule>(scheduleName, Fixture.Namespace);
-    schedule!.Status.LastBackupTime = "2020-01-01T00:00:00Z";
-    await Fixture.Client.UpdateStatusAsync(schedule, CancellationToken.None);
+    var veleroScheduleName = $"{Fixture.Namespace}-{scheduleName}-sch".ToLowerInvariant();
+    await Fixture.Client.CreateAsync(new VeleroBackup
+    {
+      Metadata = new V1ObjectMeta
+      {
+        Name = $"{Fixture.Namespace}-cascade-velero-backup",
+        NamespaceProperty = "velero",
+        Labels = new Dictionary<string, string>
+        {
+          ["velero.io/schedule-name"] = veleroScheduleName,
+          ["surrealdb.io/backup-namespace"] = Fixture.Namespace,
+        },
+      },
+      Spec = new VeleroBackup.VeleroBackupSpec
+      {
+        IncludedNamespaces = [Fixture.Namespace],
+        SnapshotVolumes = false,
+      },
+    });
+
+    schedule!.Metadata.Annotations ??= new Dictionary<string, string>();
+    schedule.Metadata.Annotations["surrealdb.io/test-reconcile"] = Guid.NewGuid().ToString("N");
+    await Fixture.Client.UpdateAsync(schedule);
 
     await WaitForAsync(
       async () =>

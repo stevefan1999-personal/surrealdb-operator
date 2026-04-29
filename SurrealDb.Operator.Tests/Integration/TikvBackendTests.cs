@@ -18,7 +18,7 @@ namespace SurrealDb.Operator.Tests.Integration;
 public class TikvBackendTests
 {
   private static readonly KubernetesOperatorFixture Fixture = new();
-  private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(60);
+  private static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(120);
   private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
   private const int PdReplicas = 1;

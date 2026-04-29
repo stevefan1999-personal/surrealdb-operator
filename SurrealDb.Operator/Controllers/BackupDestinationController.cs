@@ -25,7 +25,6 @@ public class BackupDestinationController(
 ) : IEntityController<BackupDestination>
 {
   private const string VeleroNamespace = "velero";
-  private const string FinalizerName = "surrealdb.io/destination-finalizer";
 
   // Requeue intervals
   private static readonly TimeSpan RequeueWhileUnavailable = TimeSpan.FromSeconds(60);
@@ -44,14 +43,6 @@ public class BackupDestinationController(
     var ns = entity.Metadata.NamespaceProperty ?? "default";
     var name = entity.Metadata.Name;
     logger.LogInformation("Reconciling BackupDestination {Namespace}/{Name}", ns, name);
-
-    // Ensure finalizer is present for cross-namespace cleanup.
-    if (entity.Metadata.Finalizers == null || !entity.Metadata.Finalizers.Contains(FinalizerName))
-    {
-      entity.Metadata.Finalizers ??= [];
-      entity.Metadata.Finalizers.Add(FinalizerName);
-      await client.UpdateAsync(entity, ct);
-    }
 
     // ── 1. Validate spec fields ────────────────────────────────────────────
     if (string.IsNullOrEmpty(entity.Spec.Bucket))

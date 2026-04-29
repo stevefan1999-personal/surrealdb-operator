@@ -270,6 +270,8 @@ public class BackupControllerTests
     dest.Status.Ready = false;
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(dest);
+    _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(MakeCluster());
 
     var result = await ReconcileAsync(backup);
 
@@ -286,6 +288,8 @@ public class BackupControllerTests
     dest.Status.BslName = null;
     _client.GetAsync<BackupDestination>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
       .Returns(dest);
+    _client.GetAsync<SurrealDbCluster>(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+      .Returns(MakeCluster());
 
     var result = await ReconcileAsync(backup);
 
@@ -613,7 +617,7 @@ public class BackupControllerTests
     await ReconcileAsync(backup);
 
     await _customObjects.Received().CreateAsync(
-      Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains(veleroBackupName)),
+      Arg.Is<VeleroDeleteBackupRequest>(body => body.Spec.BackupName == veleroBackupName),
       "velero.io", "v1", "velero", "deletebackuprequests",
       Arg.Any<CancellationToken>());
   }
@@ -726,7 +730,7 @@ public class BackupControllerTests
     await _controller.DeletedAsync(backup, CancellationToken.None);
 
     await _customObjects.Received().CreateAsync(
-      Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains(veleroBackupName)),
+      Arg.Is<VeleroDeleteBackupRequest>(body => body.Spec.BackupName == veleroBackupName),
       "velero.io", "v1", "velero", "deletebackuprequests",
       Arg.Any<CancellationToken>());
   }

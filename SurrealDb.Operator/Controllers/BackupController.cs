@@ -30,7 +30,6 @@ public class BackupController(
 ) : IEntityController<Backup>
 {
   private const string VeleroNamespace = "velero";
-  private const string FinalizerName = "surrealdb.io/backup-finalizer";
 
   // Label placed on Velero Backups to allow cross-correlation.
   private const string VeleroBackupLabel = "surrealdb.io/backup";
@@ -51,14 +50,6 @@ public class BackupController(
     Backup entity, CancellationToken ct)
   {
     var ns = entity.Metadata.NamespaceProperty ?? "default";
-
-    // Ensure finalizer for cross-namespace Velero Backup cleanup.
-    if (entity.Metadata.Finalizers == null || !entity.Metadata.Finalizers.Contains(FinalizerName))
-    {
-      entity.Metadata.Finalizers ??= [];
-      entity.Metadata.Finalizers.Add(FinalizerName);
-      await client.UpdateAsync(entity, ct);
-    }
 
     // Re-fetch conditions via raw API to get accurate camelCase deserialization.
     entity.Status.Conditions = await FetchConditionsAsync(entity.Metadata.Name, ns, ct);
@@ -108,12 +99,6 @@ public class BackupController(
     if (destination == null)
       return await FailAsync(entity, $"BackupDestination '{entity.Spec.DestinationRef.Name}' not found", ct);
 
-    if (!destination.Status.Ready || string.IsNullOrEmpty(destination.Status.BslName))
-    {
-      logger.LogInformation("Backup {Name}: destination not ready, requeueing", entity.Metadata.Name);
-      return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
-    }
-
     // Resolve cluster.
     var cluster = await client.GetAsync<SurrealDbCluster>(entity.Spec.ClusterRef.Name, ns, ct);
     if (cluster == null)
@@ -121,6 +106,12 @@ public class BackupController(
 
     if (cluster.Spec.Storage.Backend == StorageBackend.Memory)
       return await FailAsync(entity, "Backup not supported for memory backend", ct);
+
+    if (!destination.Status.Ready || string.IsNullOrEmpty(destination.Status.BslName))
+    {
+      logger.LogInformation("Backup {Name}: destination not ready, requeueing", entity.Metadata.Name);
+      return ReconciliationResult<Backup>.Success(entity, ShortRequeue);
+    }
 
     // NOTE: We deliberately do NOT scale the Deployment to 0 before backup.
     // Velero's File-System Backup (Kopia) requires the source pod to be RUNNING with
@@ -398,30 +389,15 @@ public class BackupController(
     string veleroBackupName, string requestSuffix, CancellationToken ct)
   {
     var dbrName = $"{veleroBackupName}-del";
-    var dbrJson = $$"""
-      {
-        "apiVersion": "velero.io/v1",
-        "kind": "DeleteBackupRequest",
-        "metadata": {
-          "name": "{{dbrName}}",
-          "namespace": "{{VeleroNamespace}}",
-          "labels": {
-            "app.kubernetes.io/managed-by": "surrealdb-operator"
-          }
-        },
-        "spec": {
-          "backupName": "{{veleroBackupName}}"
-        }
-      }
-      """;
+    var request = VeleroDeleteBackupRequests.Create(dbrName, veleroBackupName);
 
     logger.LogInformation("Creating DeleteBackupRequest {Name} for Velero Backup {BackupName}",
       dbrName, veleroBackupName);
     try
     {
       await customObjects.CreateAsync(
-        JsonSerializer.Deserialize<object>(dbrJson),
-        "velero.io", "v1", VeleroNamespace, "deletebackuprequests",
+        request,
+        "velero.io", "v1", VeleroDeleteBackupRequests.Namespace, VeleroDeleteBackupRequests.Plural,
         cancellationToken: ct);
     }
     catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.Conflict)

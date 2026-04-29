@@ -3,6 +3,7 @@ using KubeOps.KubernetesClient;
 using KubeOps.Operator;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using SurrealDb.Operator.Extensions;
 
 namespace SurrealDb.Operator.Tests.Integration;
 
@@ -34,6 +35,7 @@ public sealed class KubernetesOperatorFixture : IDisposable
 
     var builder = Host.CreateApplicationBuilder();
     builder.Services.AddKubernetesOperator().RegisterComponents();
+    builder.Services.AddSingleton<IKubernetesCustomObjects, KubernetesCustomObjects>();
     _host = builder.Build();
     _host.StartAsync().GetAwaiter().GetResult();
 
@@ -42,20 +44,15 @@ public sealed class KubernetesOperatorFixture : IDisposable
 
   public void Dispose()
   {
-    // Delete all test CRs while the operator is still running so KubeOps finalizers are
-    // processed synchronously. Without this, the namespace gets stuck in Terminating because
-    // finalizers on CRs are never removed after the operator stops.
-    try
-    {
-      RunKubectl(
-        $"delete surrealdbclusters --all --namespace {Namespace} --wait=true --timeout=30s");
-    }
-    catch { /* best-effort — may already be gone */ }
+    // Remove test resources before stopping the in-process operator. Some controllers
+    // attach finalizers for cross-namespace Velero cleanup, so force-clear them here to
+    // keep failed/cancelled integration runs from leaving namespaces in Terminating.
+    DeleteVeleroResources();
+    DeleteNamespacedCustomResources();
 
     _host.StopAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
     _host.Dispose();
-    try { RunKubectl($"delete namespace {Namespace} --ignore-not-found"); }
-    catch { /* best-effort cleanup */ }
+    RunKubectlBestEffort("delete", "namespace", Namespace, "--ignore-not-found", "--wait=false");
   }
 
   /// <summary>
@@ -107,6 +104,61 @@ public sealed class KubernetesOperatorFixture : IDisposable
       RedirectStandardError = true,
       UseShellExecute = false,
     })!;
+
+  private void DeleteNamespacedCustomResources()
+  {
+    foreach (var resource in new[]
+    {
+      "backups.surrealdb.io",
+      "backupschedules.surrealdb.io",
+      "backupdestinations.surrealdb.io",
+      "restores.surrealdb.io",
+      "surrealdbclusters.surrealdb.io",
+    })
+    {
+      RunKubectlBestEffort(
+        "patch", resource, "--all", "--namespace", Namespace,
+        "--type", "merge", "-p", "{\"metadata\":{\"finalizers\":[]}}");
+      RunKubectlBestEffort(
+        "delete", resource, "--all", "--namespace", Namespace,
+        "--ignore-not-found", "--wait=false");
+    }
+  }
+
+  private void DeleteVeleroResources()
+  {
+    foreach (var (resource, selector) in new[]
+    {
+      ("backups.velero.io", $"surrealdb.io/backup-namespace={Namespace}"),
+      ("schedules.velero.io", $"surrealdb.io/schedule-namespace={Namespace}"),
+      ("backupstoragelocations.velero.io", $"surrealdb.io/destination-namespace={Namespace}"),
+      ("secrets", $"surrealdb.io/destination-namespace={Namespace}"),
+    })
+    {
+      RunKubectlBestEffort(
+        "delete", resource, "--namespace", "velero", "--selector", selector,
+        "--ignore-not-found", "--wait=false");
+    }
+  }
+
+  private static void RunKubectlBestEffort(params string[] args)
+  {
+    using var p = StartKubectl(args);
+    p.WaitForExit();
+  }
+
+  private static Process StartKubectl(params string[] args)
+  {
+    var startInfo = new ProcessStartInfo("kubectl")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      UseShellExecute = false,
+    };
+    foreach (var arg in args)
+      startInfo.ArgumentList.Add(arg);
+    return Process.Start(startInfo)!;
+  }
 
   private static string FindRepositoryFile(string relativePath)
   {

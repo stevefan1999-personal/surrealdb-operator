@@ -129,6 +129,7 @@ jobs:
           kubectl apply --server-side -f "https://github.com/pingcap/tidb-operator/releases/download/${TIDB_OPERATOR_VERSION}/tidb-operator.crds.yaml"
           kubectl apply --server-side -f "https://github.com/pingcap/tidb-operator/releases/download/${TIDB_OPERATOR_VERSION}/tidb-operator.yaml"
           kubectl -n tidb-admin rollout status deployment/tidb-operator --timeout=5m
+          just velero-crds
 
       - name: Run integration tests
         run: just test-integration

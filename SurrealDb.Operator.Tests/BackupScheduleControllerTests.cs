@@ -175,6 +175,10 @@ public class BackupScheduleControllerTests
     // UpdateStatusAsync for the schedule.
     _client.UpdateStatusAsync(schedule, Arg.Any<CancellationToken>())
       .Returns(schedule);
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", ns, "backupschedules", schedule.Metadata.Name,
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawObjectAsync());
 
     // UpdateAsync for finalizer.
     _client.UpdateAsync(Arg.Any<BackupSchedule>(), Arg.Any<CancellationToken>())
@@ -332,6 +336,10 @@ public class BackupScheduleControllerTests
       Arg.Any<CancellationToken>())
       .Returns(_ => Task.FromResult<object>("{}"));
     _client.UpdateStatusAsync(schedule, Arg.Any<CancellationToken>()).Returns(schedule);
+    _customObjects.PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", "default", "backupschedules", schedule.Metadata.Name,
+      Arg.Any<CancellationToken>())
+      .Returns(_ => RawObjectAsync());
     _client.UpdateAsync(Arg.Any<BackupSchedule>(), Arg.Any<CancellationToken>()).Returns(schedule);
     _client.CreateAsync(Arg.Any<Backup>(), Arg.Any<CancellationToken>()).Returns(new Backup());
 
@@ -540,7 +548,7 @@ public class BackupScheduleControllerTests
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
     await _customObjects.Received().CreateAsync(
-      Arg.Is<object>(body => JsonSerializer.Serialize(body).Contains("velero-bak-xyz")),
+      Arg.Is<VeleroDeleteBackupRequest>(body => body.Spec.BackupName == "velero-bak-xyz"),
       "velero.io", "v1", "velero", "deletebackuprequests",
       Arg.Any<CancellationToken>());
   }
@@ -577,14 +585,16 @@ public class BackupScheduleControllerTests
   }
 
   [Test]
-  public async Task ReconcileAsync_UpdatesStatusAsync_AfterReconcile()
+  public async Task ReconcileAsync_PatchesStatus_AfterReconcile()
   {
     var schedule = MakeSchedule();
     SetupCommonMocks(schedule);
 
     await _controller.ReconcileAsync(schedule, CancellationToken.None);
 
-    await _client.Received().UpdateStatusAsync(schedule, Arg.Any<CancellationToken>());
+    await _customObjects.Received().PatchStatusAsync(
+      Arg.Any<V1Patch>(), "surrealdb.io", "v1alpha1", "default", "backupschedules", "nightly",
+      Arg.Any<CancellationToken>());
   }
 
   // ─── DeletedAsync ──────────────────────────────────────────────────────────
