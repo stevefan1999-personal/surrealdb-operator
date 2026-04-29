@@ -34,6 +34,8 @@ act workflow_dispatch -j integration-tests
 act workflow_dispatch -j e2e-tests
 ```
 
+The e2e job auto-detects the kubelet root by launching a short-lived privileged probe pod that mounts the Kubernetes node root. If your local cluster blocks that probe, set `VELERO_KUBELET_ROOT` to the node's kubelet root and `VELERO_KUBELET_ROOT_TRUST=true` when running act.
+
 ## SonarQube
 
 GitHub Actions starts a disposable local SonarQube container when repository

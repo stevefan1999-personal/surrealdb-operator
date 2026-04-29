@@ -195,8 +195,11 @@ jobs:
           kubectl apply -f deploy/juicefs-s3-gateway.yaml
           kubectl -n juicefs rollout status deployment/juicefs-s3-gateway --timeout=5m
 
+      - name: Detect kubelet root for Velero node-agent
+        run: .github/scripts/detect-kubelet-root.sh
+
       - name: Install Velero with node-agent
-        run: just velero-install "$K3S_KUBELET_ROOT"
+        run: just velero-install "$VELERO_KUBELET_ROOT"
 
       - name: Run e2e tests
         run: just test-e2e
