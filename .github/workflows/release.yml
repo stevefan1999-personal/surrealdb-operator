@@ -14,6 +14,8 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
       ACTOR: ${{ github.actor }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,12 +40,9 @@ jobs:
 
       - name: SonarQube Analysis
         # Optional: CI enforces SonarQube; releases run it only when both secrets are configured.
-        # Uses env: block (not inline expressions) to prevent injection attacks.
-        if: ${{ secrets.SONAR_TOKEN != '' && secrets.SONAR_HOST_URL != '' }}
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-        run: just sonar
+        # Secrets are exposed through job env because GitHub Actions does not allow
+        # direct secrets.* references in if: expressions.
+        run: .github/scripts/run-sonarqube.sh
 
       - name: Login to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin

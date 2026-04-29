@@ -54,7 +54,7 @@ test: test-unit test-integration test-e2e
 run:
     dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 
-# Install Velero v1.18 against the JuiceFS S3 gateway and patch node-agent kubelet paths
+# Install Velero v1.18 against the JuiceFS S3 gateway with the node-agent kubelet root
 velero-install kubelet_root="/var/lib/k0s/kubelet":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -78,16 +78,14 @@ velero-install kubelet_root="/var/lib/k0s/kubelet":
       --secret-file /tmp/credentials-velero \
       --use-volume-snapshots=false \
       --backup-location-config region=minio,s3ForcePathStyle=true,s3Url=http://juicefs-s3-gateway.juicefs:9000 \
-      --use-node-agent --uploader-type=kopia --wait
+      --use-node-agent --uploader-type=kopia \
+      --kubelet-root-dir "{{kubelet_root}}" \
+      --privileged-node-agent \
+      --wait
     kubectl -n velero create secret generic juicefs-velero-creds \
       --from-file=cloud=/tmp/credentials-velero \
       --dry-run=client -o yaml | kubectl apply -f -
-    # k0s/k3s kubelet roots differ from Velero's default; patch node-agent host paths.
-    kubectl -n velero patch ds node-agent --type=json -p='[
-      {"op":"replace","path":"/spec/template/spec/volumes/0/hostPath/path","value":"{{kubelet_root}}/pods"},
-      {"op":"replace","path":"/spec/template/spec/volumes/1/hostPath/path","value":"{{kubelet_root}}/plugins"}
-    ]'
-    kubectl -n velero rollout status ds/node-agent --timeout=60s
+    kubectl -n velero rollout status ds/node-agent --timeout=3m
     velero backup-location get
 
 # Uninstall Velero (CRDs + namespace + ClusterRoleBinding)

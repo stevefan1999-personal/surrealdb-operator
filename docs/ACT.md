@@ -34,9 +34,12 @@ act workflow_dispatch -j integration-tests
 act workflow_dispatch -j e2e-tests
 ```
 
-## SonarQube under act
+## SonarQube
 
-The SonarQube job is required in GitHub Actions. Under act, it is skipped unless you provide SonarQube credentials:
+GitHub Actions starts a disposable local SonarQube container when repository
+secrets are not configured, then waits for the quality gate. Under act, the job
+is skipped unless you provide SonarQube credentials, because starting Docker
+inside the act job container is environment-specific:
 
 ```bash
 act workflow_dispatch -j sonarqube \

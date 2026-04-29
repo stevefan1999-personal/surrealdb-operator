@@ -60,46 +60,26 @@ jobs:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'surrealdb-operator' }}
       SONAR_QUALITY_GATE_TIMEOUT: '600'
+      SONAR_LOCAL_FALLBACK: 'true'
     steps:
-      - name: Skip SonarQube under act when credentials are absent
-        if: ${{ env.ACT == 'true' && env.SONAR_TOKEN == '' }}
-        run: echo "Skipping SonarQube under act because SONAR_TOKEN was not supplied."
-
-      - name: Check SonarQube configuration
-        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
-        run: |
-          if [ -z "$SONAR_HOST_URL" ]; then
-            echo "::error::Configure the SONAR_HOST_URL repository secret for SonarQube analysis."
-            exit 1
-          fi
-          if [ -z "$SONAR_TOKEN" ]; then
-            echo "::error::Configure the SONAR_TOKEN repository secret for SonarQube analysis."
-            exit 1
-          fi
-
       - name: Check out repository
-        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Set up .NET
-        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Set up just
-        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
         uses: extractions/setup-just@v2
 
       - name: Restore dotnet tools
-        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
         run: dotnet tool restore
 
       - name: Run SonarQube analysis and wait for quality gate
-        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
-        run: just sonar
+        run: .github/scripts/run-sonarqube.sh
 
   integration-tests:
     name: Integration Tests On K3s
@@ -226,5 +206,9 @@ jobs:
           kubectl get nodes -o wide || true
           kubectl get storageclass,pv,pvc --all-namespaces || true
           kubectl get pods --all-namespaces -o wide || true
+          kubectl -n velero describe ds/node-agent || true
+          kubectl -n velero describe pods -l name=node-agent || true
+          kubectl -n velero logs ds/node-agent --all-containers --tail=200 || true
+          kubectl -n velero logs deploy/velero --all-containers --tail=200 || true
           kubectl -n velero get backups,restores,podvolumebackups,backupstoragelocations -o wide || true
           kubectl get events --all-namespaces --sort-by=.lastTimestamp | tail -n 250 || true
