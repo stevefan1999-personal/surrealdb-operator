@@ -586,11 +586,11 @@ public class BackupScheduleController(
   {
     var now = DateTime.UtcNow;
     var candidates = new List<DateTime>();
-    if (retain.Yearly.HasValue)  candidates.Add(now.AddYears(retain.Yearly.Value));
+    if (retain.Yearly.HasValue) candidates.Add(now.AddYears(retain.Yearly.Value));
     if (retain.Monthly.HasValue) candidates.Add(now.AddMonths(retain.Monthly.Value));
-    if (retain.Weekly.HasValue)  candidates.Add(now.AddDays(retain.Weekly.Value * 7));
-    if (retain.Daily.HasValue)   candidates.Add(now.AddDays(retain.Daily.Value));
-    if (retain.Hourly.HasValue)  candidates.Add(now.AddHours(retain.Hourly.Value));
+    if (retain.Weekly.HasValue) candidates.Add(now.AddDays(retain.Weekly.Value * 7));
+    if (retain.Daily.HasValue) candidates.Add(now.AddDays(retain.Daily.Value));
+    if (retain.Hourly.HasValue) candidates.Add(now.AddHours(retain.Hourly.Value));
     return candidates.Count > 0 ? candidates.Max() : null;
   }
 
@@ -608,7 +608,10 @@ public class BackupScheduleController(
     var transitionTime = existing?.Status == status ? existing.LastTransitionTime : DateTime.UtcNow;
     var condition = new V1Condition
     {
-      Type = type, Status = status, Reason = reason, Message = message,
+      Type = type,
+      Status = status,
+      Reason = reason,
+      Message = message,
       LastTransitionTime = transitionTime,
     };
     if (idx >= 0) entity.Status.Conditions[idx] = condition;
@@ -624,7 +627,10 @@ public class BackupScheduleController(
     var transitionTime = existing?.Status == status ? existing.LastTransitionTime : DateTime.UtcNow;
     var condition = new V1Condition
     {
-      Type = type, Status = status, Reason = reason, Message = message,
+      Type = type,
+      Status = status,
+      Reason = reason,
+      Message = message,
       LastTransitionTime = transitionTime,
     };
     if (idx >= 0) entity.Status.Conditions[idx] = condition;

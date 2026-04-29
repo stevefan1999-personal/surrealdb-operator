@@ -41,9 +41,11 @@ docs/                         → Research (13 docs), architecture, design
 ```bash
 just                    # list all recipes
 just build              # dotnet build
-just test               # all tests (unit + integration)
-just test-unit          # CRD tests only
-just test-operator      # operator tests (needs k0s)
+just lint               # dotnet format/analyzer lint checks
+just test               # all tests (unit + integration + e2e)
+just test-unit          # all unit tests (no cluster)
+just test-integration   # integration tests (needs k0s/k3s)
+just test-e2e           # backup/restore e2e tests (needs k0s/k3s + Velero)
 just run                # run operator locally against k0s
 just gen-crds           # regenerate CRD YAML from code (filters external stubs)
 just publish <tag>      # build + push container image

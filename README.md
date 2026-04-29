@@ -381,22 +381,26 @@ Available recipes:
     deploy-crds           # Apply CRD manifests to the cluster
     deploy-local          # Deploy operator via local overlay (for local development)
     gen-crds              # Generate CRD YAML via KubeOps CLI; keeps only our CRD, discards external stubs
+    lint                  # Run code formatting/analyzer lint checks
     publish tag           # Publish operator container image for a single arch (amd64)
     publish-multiarch tag # Publish multi-arch operator image (amd64 + arm64 manifest)
     restore               # Restore NuGet packages
     run                   # Run the operator locally against the k0s cluster
-    test                  # Run all tests (unit + integration)
-    test-operator         # Run operator integration tests against the local k0s cluster
-    test-unit             # Run CRD validation tests only
+    test                  # Run all tests (unit + integration + e2e)
+    test-e2e              # Run backup/restore e2e tests against the local k0s cluster
+    test-integration      # Run operator integration tests against the local k0s cluster
+    test-operator         # Alias for test-integration
+    test-unit             # Run all unit tests
 ```
 
 ### Build and test
 
 ```bash
 just restore    # restore NuGet packages
+just lint       # verify dotnet formatting/analyzers
 just build      # compile
-just test-unit  # CRD validation tests (no cluster needed)
-just test       # all tests including integration (requires k0s)
+just test-unit  # unit tests (no cluster needed)
+just test       # all tests including integration/e2e (requires k0s/k3s + dependencies)
 ```
 
 ### Regenerate CRDs
@@ -428,7 +432,7 @@ just run   # uses KUBECONFIG=/var/lib/k0s/pki/admin.conf
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feat/my-feature`)
 3. Make changes following the conventions in [CLAUDE.md](CLAUDE.md)
-4. Run tests: `just test-unit`
+4. Run lint and tests: `just lint && just test-unit`
 5. Commit with conventional commits (`feat:`, `fix:`, `refactor:`, etc.)
 6. Open a pull request
 

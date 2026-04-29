@@ -30,6 +30,9 @@ bld/
 TestResults/
 coverage/
 
+## act local runtime inputs
+.act/
+
 ## OS
 .DS_Store
 Thumbs.db

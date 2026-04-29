@@ -1,0 +1,230 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  CERT_MANAGER_VERSION: v1.20.2
+  TIDB_OPERATOR_VERSION: v2.0.0
+  K3S_KUBELET_ROOT: /var/lib/rancher/k3s/agent/kubelet
+
+jobs:
+  unit-and-lint:
+    name: Unit Tests And Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Set up just
+        uses: extractions/setup-just@v2
+
+      - name: Restore NuGet packages
+        run: just restore
+
+      - name: Restore dotnet tools
+        run: dotnet tool restore
+
+      - name: Run dotnet format linter
+        run: just lint
+
+      - name: Build
+        run: dotnet build SurrealDb.Operator.slnx --no-restore
+
+      - name: Run unit tests
+        run: just test-unit
+
+  sonarqube:
+    name: SonarQube Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: unit-and-lint
+    permissions:
+      contents: read
+    env:
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'surrealdb-operator' }}
+      SONAR_QUALITY_GATE_TIMEOUT: '600'
+    steps:
+      - name: Skip SonarQube under act when credentials are absent
+        if: ${{ env.ACT == 'true' && env.SONAR_TOKEN == '' }}
+        run: echo "Skipping SonarQube under act because SONAR_TOKEN was not supplied."
+
+      - name: Check SonarQube configuration
+        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
+        run: |
+          if [ -z "$SONAR_HOST_URL" ]; then
+            echo "::error::Configure the SONAR_HOST_URL repository secret for SonarQube analysis."
+            exit 1
+          fi
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::Configure the SONAR_TOKEN repository secret for SonarQube analysis."
+            exit 1
+          fi
+
+      - name: Check out repository
+        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET
+        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Set up just
+        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
+        uses: extractions/setup-just@v2
+
+      - name: Restore dotnet tools
+        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
+        run: dotnet tool restore
+
+      - name: Run SonarQube analysis and wait for quality gate
+        if: ${{ env.ACT != 'true' || env.SONAR_TOKEN != '' }}
+        run: just sonar
+
+  integration-tests:
+    name: Integration Tests On K3s
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Set up just
+        uses: extractions/setup-just@v2
+
+      - name: Restore NuGet packages
+        run: just restore
+
+      - name: Restore dotnet tools
+        run: dotnet tool restore
+
+      - name: Start k3s with Helm
+        if: ${{ env.ACT != 'true' }}
+        uses: jupyterhub/action-k3s-helm@v4
+        with:
+          k3s-channel: stable
+          metrics-enabled: 'true'
+          traefik-enabled: 'true'
+
+      - name: Use existing Kubernetes cluster under act
+        if: ${{ env.ACT == 'true' }}
+        run: .github/scripts/use-act-kubeconfig.sh
+
+      - name: Ensure local-path storage is the default provisioner
+        run: .github/scripts/ensure-local-path.sh
+
+      - name: Install Kubernetes dependencies
+        run: |
+          set -euo pipefail
+          kubectl apply -f "https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml"
+          kubectl -n cert-manager wait --for=condition=Available deployment --all --timeout=5m
+
+          kubectl apply --server-side -f "https://github.com/pingcap/tidb-operator/releases/download/${TIDB_OPERATOR_VERSION}/tidb-operator.crds.yaml"
+          kubectl apply --server-side -f "https://github.com/pingcap/tidb-operator/releases/download/${TIDB_OPERATOR_VERSION}/tidb-operator.yaml"
+          kubectl -n tidb-admin rollout status deployment/tidb-operator --timeout=5m
+
+      - name: Run integration tests
+        run: just test-integration
+
+      - name: Dump cluster diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get pods --all-namespaces -o wide || true
+          kubectl get events --all-namespaces --sort-by=.lastTimestamp | tail -n 200 || true
+
+  e2e-tests:
+    name: E2E Backup Tests On K3s
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Set up just
+        uses: extractions/setup-just@v2
+
+      - name: Restore NuGet packages
+        run: just restore
+
+      - name: Restore dotnet tools
+        run: dotnet tool restore
+
+      - name: Start k3s with Helm
+        if: ${{ env.ACT != 'true' }}
+        uses: jupyterhub/action-k3s-helm@v4
+        with:
+          k3s-channel: stable
+          metrics-enabled: 'true'
+          traefik-enabled: 'true'
+
+      - name: Use existing Kubernetes cluster under act
+        if: ${{ env.ACT == 'true' }}
+        run: .github/scripts/use-act-kubeconfig.sh
+
+      - name: Ensure local-path storage is the default provisioner
+        run: .github/scripts/ensure-local-path.sh
+
+      - name: Install Kubernetes dependencies
+        run: |
+          set -euo pipefail
+          kubectl apply -f "https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml"
+          kubectl -n cert-manager wait --for=condition=Available deployment --all --timeout=5m
+
+          kubectl apply --server-side -f "https://github.com/pingcap/tidb-operator/releases/download/${TIDB_OPERATOR_VERSION}/tidb-operator.crds.yaml"
+          kubectl apply --server-side -f "https://github.com/pingcap/tidb-operator/releases/download/${TIDB_OPERATOR_VERSION}/tidb-operator.yaml"
+          kubectl -n tidb-admin rollout status deployment/tidb-operator --timeout=5m
+
+      - name: Deploy JuiceFS S3 gateway
+        run: |
+          kubectl apply -f deploy/juicefs-s3-gateway.yaml
+          kubectl -n juicefs rollout status deployment/juicefs-s3-gateway --timeout=5m
+
+      - name: Install Velero with node-agent
+        run: just velero-install "$K3S_KUBELET_ROOT"
+
+      - name: Run e2e tests
+        run: just test-e2e
+
+      - name: Dump cluster diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get storageclass,pv,pvc --all-namespaces || true
+          kubectl get pods --all-namespaces -o wide || true
+          kubectl -n velero get backups,restores,podvolumebackups,backupstoragelocations -o wide || true
+          kubectl get events --all-namespaces --sort-by=.lastTimestamp | tail -n 250 || true

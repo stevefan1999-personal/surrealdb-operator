@@ -20,7 +20,7 @@ public partial class TikvCluster : CustomKubernetesEntity<TikvCluster.TikvCluste
   }
 
   /// <summary>Cluster spec is intentionally minimal — component config lives in PDGroup/TiKVGroup.</summary>
-  public class TikvClusterSpec {}
+  public class TikvClusterSpec { }
 
   public class TikvClusterStatus
   {

@@ -28,7 +28,7 @@ Console.WriteLine("Connected. Running CRUD demo...\n");
 // Create
 Console.WriteLine("=== CREATE ===");
 var alice = await db.Create("person", new Person { Name = "Alice", Age = 30 });
-var bob   = await db.Create("person", new Person { Name = "Bob",   Age = 25 });
+var bob = await db.Create("person", new Person { Name = "Bob", Age = 25 });
 Console.WriteLine($"Created: {alice.Id} — {alice.Name}, age {alice.Age}");
 Console.WriteLine($"Created: {bob.Id}   — {bob.Name}, age {bob.Age}");
 
@@ -63,5 +63,5 @@ await db.Delete("person");
 class Person : Record
 {
   public string Name { get; set; } = string.Empty;
-  public int    Age  { get; set; }
+  public int Age { get; set; }
 }

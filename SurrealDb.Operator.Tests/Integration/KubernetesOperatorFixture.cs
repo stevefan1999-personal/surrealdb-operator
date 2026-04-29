@@ -29,6 +29,7 @@ public sealed class KubernetesOperatorFixture : IDisposable
     RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/backup-destination-crd.yaml")}\"");
     RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/backup-crd.yaml")}\"");
     RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/backup-schedule-crd.yaml")}\"");
+    RunKubectl($"apply -f \"{FindRepositoryFile("deploy/crds/restore-crd.yaml")}\"");
     RunKubectl($"create namespace {Namespace}");
 
     var builder = Host.CreateApplicationBuilder();

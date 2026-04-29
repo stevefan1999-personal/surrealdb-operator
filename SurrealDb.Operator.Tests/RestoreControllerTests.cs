@@ -62,8 +62,8 @@ public class RestoreControllerTests
       },
     };
     if (restoring) SetCondition(restore, Restore.ConditionType.Restoring, "True", "RestoreStarted", "In progress");
-    if (complete)  SetCondition(restore, Restore.ConditionType.Complete,  "True", "RestoreComplete", "Done");
-    if (failed)    SetCondition(restore, Restore.ConditionType.Failed,    "True", "RestoreFailed", "error");
+    if (complete) SetCondition(restore, Restore.ConditionType.Complete, "True", "RestoreComplete", "Done");
+    if (failed) SetCondition(restore, Restore.ConditionType.Failed, "True", "RestoreFailed", "error");
     return restore;
   }
 
@@ -104,7 +104,10 @@ public class RestoreControllerTests
     var idx = restore.Status.Conditions.FindIndex(c => c.Type == type);
     var condition = new V1Condition
     {
-      Type = type, Status = status, Reason = reason, Message = message,
+      Type = type,
+      Status = status,
+      Reason = reason,
+      Message = message,
       LastTransitionTime = DateTime.UtcNow,
     };
     if (idx >= 0) restore.Status.Conditions[idx] = condition;

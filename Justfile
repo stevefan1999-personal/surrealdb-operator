@@ -11,25 +11,51 @@ restore:
 build:
     dotnet build SurrealDb.Operator.slnx
 
+# Run code formatting/analyzer lint checks
+lint:
+    dotnet format SurrealDb.Operator.slnx --verify-no-changes --no-restore --verbosity minimal
+
 # Run CRD validation tests only
-test-unit:
+test-crd-unit:
     dotnet run --project SurrealDb.Operator.Crd.Tests/SurrealDb.Operator.Crd.Tests.csproj
 
-# Run operator integration tests against the active kubectl context
-test-operator:
-    dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj
+# Run operator unit tests only (excludes tests under the Integration namespace)
+test-operator-unit:
+    dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj -- \
+        --treenode-filter "/*/SurrealDb.Operator.Tests/*/*" \
+        --minimum-expected-tests 1
 
-# Run all tests (unit + integration)
-test: test-unit test-operator
+# Run all unit tests
+test-unit: test-crd-unit test-operator-unit
+
+# Run operator integration tests against the active kubectl context
+test-integration:
+    dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj -- \
+        --treenode-filter "/*/SurrealDb.Operator.Tests.Integration/(AutoGenSecretIntegrationTests|BackupIntegrationTests|PvcIntegrationTests|RocksDbBackendTests|SurrealDbClusterIntegrationTests|TikvBackendTests|TlsIntegrationTests)/*" \
+        --minimum-expected-tests 1 \
+        --maximum-parallel-tests 1 \
+        --timeout 30m
+
+# Run backup/restore end-to-end tests against the active kubectl context
+test-e2e:
+    dotnet run --project SurrealDb.Operator.Tests/SurrealDb.Operator.Tests.csproj -- \
+        --treenode-filter "/*/SurrealDb.Operator.Tests.Integration/BackupE2ETests/*" \
+        --minimum-expected-tests 1 \
+        --maximum-parallel-tests 1 \
+        --timeout 60m
+
+# Backward-compatible alias for the old integration recipe name
+test-operator: test-integration
+
+# Run all tests (unit + integration + e2e)
+test: test-unit test-integration test-e2e
 
 # Run the operator locally against the active kubectl context
 run:
     dotnet run --project SurrealDb.Operator/SurrealDb.Operator.csproj
 
-# Install Velero v1.18 on the active cluster pointing at JuiceFS S3 gateway.
-# Requires the JuiceFS gateway to already be running (juicefs-s3-gateway.juicefs:9000,
-# bucket "myjfs", admin/12345678). Patches node-agent DaemonSet for k0s kubelet path.
-velero-install:
+# Install Velero v1.18 against the JuiceFS S3 gateway and patch node-agent kubelet paths
+velero-install kubelet_root="/var/lib/k0s/kubelet":
     #!/usr/bin/env bash
     set -euo pipefail
     if ! command -v velero >/dev/null 2>&1; then
@@ -53,10 +79,13 @@ velero-install:
       --use-volume-snapshots=false \
       --backup-location-config region=minio,s3ForcePathStyle=true,s3Url=http://juicefs-s3-gateway.juicefs:9000 \
       --use-node-agent --uploader-type=kopia --wait
-    # k0s kubelet root differs from default — patch host paths on node-agent
+    kubectl -n velero create secret generic juicefs-velero-creds \
+      --from-file=cloud=/tmp/credentials-velero \
+      --dry-run=client -o yaml | kubectl apply -f -
+    # k0s/k3s kubelet roots differ from Velero's default; patch node-agent host paths.
     kubectl -n velero patch ds node-agent --type=json -p='[
-      {"op":"replace","path":"/spec/template/spec/volumes/0/hostPath/path","value":"/var/lib/k0s/kubelet/pods"},
-      {"op":"replace","path":"/spec/template/spec/volumes/1/hostPath/path","value":"/var/lib/k0s/kubelet/plugins"}
+      {"op":"replace","path":"/spec/template/spec/volumes/0/hostPath/path","value":"{{kubelet_root}}/pods"},
+      {"op":"replace","path":"/spec/template/spec/volumes/1/hostPath/path","value":"{{kubelet_root}}/plugins"}
     ]'
     kubectl -n velero rollout status ds/node-agent --timeout=60s
     velero backup-location get
@@ -142,13 +171,17 @@ sonar-deploy:
 # Begin SonarScanner analysis (run before build)
 # SONAR_HOST_URL and SONAR_TOKEN must be set in the environment
 sonar-start:
+    #!/usr/bin/env bash
+    set -euo pipefail
     dotnet sonarscanner begin \
-        /k:"surrealdb-operator" \
+        /k:"${SONAR_PROJECT_KEY:-surrealdb-operator}" \
         /d:sonar.host.url="${SONAR_HOST_URL:-http://localhost:30900}" \
         /d:sonar.token="${SONAR_TOKEN}" \
         /d:sonar.cs.opencover.reportsPaths="**/coverage.opencover.xml" \
         /d:sonar.coverage.exclusions="**/*Tests*/**,**/obj/**,**/External/**,**/samples/**" \
-        /d:sonar.exclusions="**/obj/**,**/bin/**,**/surrealdb.net/**"
+        /d:sonar.exclusions="**/obj/**,**/bin/**" \
+        /d:sonar.qualitygate.wait=true \
+        /d:sonar.qualitygate.timeout="${SONAR_QUALITY_GATE_TIMEOUT:-600}"
 
 # Finish SonarScanner analysis and upload results
 sonar-end:
@@ -159,6 +192,8 @@ sonar:
     #!/usr/bin/env bash
     set -euo pipefail
     just restore
+    dotnet tool restore
+    just lint
     just sonar-start
     just build
     just test-unit

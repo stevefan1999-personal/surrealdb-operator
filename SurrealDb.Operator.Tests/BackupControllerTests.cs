@@ -66,9 +66,9 @@ public class BackupControllerTests
       },
     };
     if (synchronizing) SetCondition(backup, Backup.ConditionType.Synchronizing, "True", "BackupStarted", "Backup is in progress");
-    if (complete)      SetCondition(backup, Backup.ConditionType.Complete,      "True", "BackupComplete", "Backup completed successfully");
-    if (failed)        SetCondition(backup, Backup.ConditionType.Failed,        "True", "BackupFailed", "error");
-    if (expired)       SetCondition(backup, Backup.ConditionType.Expired,       "True", "BackupExpired", "Backup has expired");
+    if (complete) SetCondition(backup, Backup.ConditionType.Complete, "True", "BackupComplete", "Backup completed successfully");
+    if (failed) SetCondition(backup, Backup.ConditionType.Failed, "True", "BackupFailed", "error");
+    if (expired) SetCondition(backup, Backup.ConditionType.Expired, "True", "BackupExpired", "Backup has expired");
     return backup;
   }
 
@@ -81,7 +81,10 @@ public class BackupControllerTests
     var idx = backup.Status.Conditions.FindIndex(c => c.Type == type);
     var condition = new V1Condition
     {
-      Type = type, Status = status, Reason = reason, Message = message,
+      Type = type,
+      Status = status,
+      Reason = reason,
+      Message = message,
       LastTransitionTime = DateTime.UtcNow,
     };
     if (idx >= 0) backup.Status.Conditions[idx] = condition;

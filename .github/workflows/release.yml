@@ -33,13 +33,13 @@ jobs:
         run: just build
 
       - name: Test
-        # test-unit only: integration tests require a live cluster
+        # Integration/e2e tests require a live cluster and run in CI.
         run: just test-unit
 
       - name: SonarQube Analysis
-        # Optional: only runs when SONAR_TOKEN and SONAR_HOST_URL secrets are configured.
+        # Optional: CI enforces SonarQube; releases run it only when both secrets are configured.
         # Uses env: block (not inline expressions) to prevent injection attacks.
-        if: ${{ secrets.SONAR_TOKEN != '' }}
+        if: ${{ secrets.SONAR_TOKEN != '' && secrets.SONAR_HOST_URL != '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
