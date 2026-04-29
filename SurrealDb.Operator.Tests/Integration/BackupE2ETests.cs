@@ -73,8 +73,9 @@ public class BackupE2ETests
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<BackupDestination>(destName, Fixture.Namespace),
-      d => !string.IsNullOrEmpty(d?.Status.BslName),
-      "BackupDestination did not record BslName before E2E RocksDB backup test");
+      d => d?.Status.Ready == true,
+      "BackupDestination did not become Ready before E2E RocksDB backup test",
+      timeout: TimeSpan.FromMinutes(3));
 
     await Fixture.Client.CreateAsync(new SurrealDbCluster
     {
@@ -327,8 +328,9 @@ public class BackupE2ETests
 
     await WaitForAsync(
       () => Fixture.Client.GetAsync<BackupDestination>(destName, Fixture.Namespace),
-      d => !string.IsNullOrEmpty(d?.Status.BslName),
-      "BackupDestination did not record BslName before TiKV backup test");
+      d => d?.Status.Ready == true,
+      "BackupDestination did not become Ready before TiKV backup test",
+      timeout: TimeSpan.FromMinutes(3));
 
     await Fixture.Client.CreateAsync(new SurrealDbCluster
     {
@@ -426,6 +428,7 @@ public class BackupE2ETests
       {
         Provider = "aws",
         Bucket = JuiceFsBucket,
+        Prefix = GetE2EPrefix(destName),
         CredentialSecretRef = new BackupDestination.CredentialRef { Name = secretName, Key = "cloud" },
         Config = new Dictionary<string, string>
         {
@@ -554,6 +557,7 @@ public class BackupE2ETests
       {
         Provider = "aws",
         Bucket = JuiceFsBucket,
+        Prefix = GetE2EPrefix(destName),
         CredentialSecretRef = new BackupDestination.CredentialRef
         {
           Name = secretName,
@@ -568,6 +572,9 @@ public class BackupE2ETests
       },
     });
   }
+
+  private static string GetE2EPrefix(string destName) =>
+    $"surrealdb-e2e/{Fixture.Namespace}/{destName}";
 
   /// <summary>
   /// Checks whether the JuiceFS Velero credentials secret exists. When absent the
