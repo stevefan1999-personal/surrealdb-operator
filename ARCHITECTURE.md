@@ -263,7 +263,6 @@ SurrealDb.Operator.Crd.Tests/    # CRD default/validation tests
 samples/                         # Demo applications using the SurrealDB .NET SDK
   SurrealDb.Demo.Console/        #   Console app: basic CRUD, live queries
   SurrealDb.Demo.WebApi/         #   ASP.NET Core Web API: Todo CRUD with Swagger
-surrealdb.net/                   # Local checkout of SurrealDB .NET SDK (ProjectReference)
 deploy/                          # Kubernetes manifests (kustomize)
   crds/                          #   surrealdbcluster-crd.yaml
   kustomize/base/                #   Base operator deployment

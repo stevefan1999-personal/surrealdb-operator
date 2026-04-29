@@ -12,7 +12,7 @@ automated backups (via Velero v1.18), and auto-generated auth secrets.
 - **Container publishing**: `dotnet publish` with EnableSdkContainerSupport (no Dockerfile)
 - **Testing**: TUnit 1.0.0 + NSubstitute
 - **Code quality**: SonarQube + dotnet-sonarscanner + .editorconfig
-- **SurrealDB SDK**: surrealdb.net git submodule (main branch, v3 compatible)
+- **SurrealDB SDK**: SurrealDb.Net NuGet package (v3 compatible)
 - **Backup engine**: Velero v1.18.0 + velero-plugin-for-aws v1.14.0 + node-agent (Kopia FSB uploader)
 
 ## Project Structure
@@ -31,7 +31,6 @@ SurrealDb.Operator.Tests/     → Unit + integration tests
   Integration/                →   K0sOperatorFixture, per-backend test classes
 SurrealDb.Operator.Crd.Tests/ → CRD default/validation tests
 samples/                      → Demo apps (Console CRUD, Web API) + deploy manifests + examples
-surrealdb.net/                → Git submodule: SurrealDB .NET SDK (main branch, v3)
 deploy/                       → Kustomize manifests (base/production/local) + CRDs
   juicefs-s3-gateway.yaml     →   JuiceFS S3 gateway deployment manifest
 generated/                    → Source-generated files (KubeOps generators, gitignored)
@@ -112,7 +111,7 @@ just velero-uninstall   # uninstall Velero from the cluster
 - Requires explicit `DEFINE NAMESPACE IF NOT EXISTS` / `DEFINE DATABASE IF NOT EXISTS` before use
 - Auth: `SURREAL_USER`/`SURREAL_PASS` env vars OR `--user`/`--pass` CLI args
 - Without auth config, operator auto-generates `{cluster}-auth` Secret (CNPG pattern)
-- SDK: NuGet 0.9.0 doesn't support v3 — use git submodule to main branch
+- SDK: use SurrealDb.Net 0.10.2+ from NuGet for SurrealDB v3 compatibility
 
 ### TiDB Operator v2
 - API group changed: `core.pingcap.com/v1alpha1` (was `pingcap.com/v1alpha1`)

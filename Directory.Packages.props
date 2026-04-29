@@ -20,9 +20,8 @@
     <!-- Cron expression parsing -->
     <PackageVersion Include="Cronos" Version="0.8.4" />
 
-    <!-- Logging -->
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.0-preview.4.25258.110" />
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.0-preview.4.25258.110" />
+    <!-- SurrealDB SDK (used by samples) -->
+    <PackageVersion Include="SurrealDb.Net" Version="0.10.2" />
 
     <!-- Web API tooling (used by samples) -->
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="10.1.7" />

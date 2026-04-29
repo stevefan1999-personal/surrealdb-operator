@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../surrealdb.net/SurrealDb.Net/SurrealDb.Net.csproj" />
+    <PackageReference Include="SurrealDb.Net" />
   </ItemGroup>
 
 </Project>
